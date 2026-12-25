@@ -16,7 +16,7 @@ from org.telegram.messenger import AndroidUtilities, ApplicationLoader, Notifica
 from ui.alert import AlertDialogBuilder
 from ui.bulletin import BulletinHelper
 
-from . import pack, sig
+from . import i18n, pack, sig
 from .safe import guard, report
 
 SELF = "fwmCore"
@@ -711,13 +711,19 @@ def message_path(message):
 
 
 def state_text(state):
-    return {
+    return i18n.tr({
         "author": "✓ @fan_world_me (ECDSA P-256)",
         "device": "✓ device key (ECDSA P-256)",
         "unsigned": "⚠ unsigned / без подписи",
         "foreign": "⚠ чужой ключ / foreign key (data is not restored)",
         "invalid": "✗ invalid or modified / подпись неверна",
-    }.get(state, "⚠ unknown")
+    }.get(state, "⚠ unknown"), {
+        "author": "✓ @fan_world_me (ECDSA P-256)",
+        "device": "✓ device key (ECDSA P-256)",
+        "unsigned": "⚠ unsigned",
+        "foreign": "⚠ foreign key (data is not restored)",
+        "invalid": "✗ invalid or modified",
+    }.get(state, "⚠ unknown"))
 
 
 def selection_dialog(title, entries, options, confirm):
@@ -769,7 +775,7 @@ def selection_dialog(title, entries, options, confirm):
 
             builder.set_view(scroll, -2)
             builder.set_positive_button("OK", on_ok)
-            builder.set_negative_button("Cancel", lambda dialog, which: dialog.dismiss())
+            builder.set_negative_button(i18n.tr("Отмена", "Cancel"), lambda dialog, which: dialog.dismiss())
             builder.show()
         except Exception:
             report("selection dialog")
@@ -789,7 +795,7 @@ def fallback_dialog(title, entries, options, confirm):
             dialog.dismiss(),
             confirm([pid for pid, _ in entries], {key: default for key, _, default in options}),
         ))
-        builder.set_negative_button("Cancel", lambda dialog, which: dialog.dismiss())
+        builder.set_negative_button(i18n.tr("Отмена", "Cancel"), lambda dialog, which: dialog.dismiss())
         builder.show()
     except Exception:
         report("fallback dialog")
@@ -799,7 +805,7 @@ def fallback_dialog(title, entries, options, confirm):
 def offer_import(message, with_settings, with_data, restore_state, force_enable, keep, device_pub=None):
     path = message_path(message)
     if path is None:
-        error(COMMAND + ": download the file first / сначала скачай файл")
+        error(COMMAND + ": " + i18n.tr("download the file first / сначала скачай файл", "download the file first"))
         return
     open_import(path, with_settings, with_data, restore_state, force_enable, keep, device_pub)
 
@@ -809,7 +815,7 @@ def open_import(path, with_settings, with_data, restore_state, force_enable, kee
         plugins, settings, data, state, meta = pack.read(path, device_pub=device_pub)
     except Exception:
         report("import read")
-        error(COMMAND + ": bad file / файл повреждён")
+        error(COMMAND + ": " + i18n.tr("bad file / файл повреждён", "bad file"))
         return
     if state == "invalid":
         error(COMMAND + ": " + state_text(state))
@@ -822,9 +828,9 @@ def open_import(path, with_settings, with_data, restore_state, force_enable, kee
         error(COMMAND + ": " + status)
         return
     options = [
-        ("settings", "Settings / настройки", with_settings),
-        ("data", "Data, cache / данные и кэш", with_data),
-        ("state", "Keep status / сохранить статус", restore_state),
+        ("settings", i18n.tr("Settings / настройки", "Settings"), with_settings),
+        ("data", i18n.tr("Data, cache / данные и кэш", "Data and cache"), with_data),
+        ("state", i18n.tr("Keep status / сохранить статус", "Keep status"), restore_state),
     ]
 
     def confirm(selected, chosen):

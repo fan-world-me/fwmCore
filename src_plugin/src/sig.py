@@ -121,7 +121,11 @@ def canonical(payload):
 
 
 def manifest_payload(manifest):
-    return canonical({"version": manifest.get("version", 2), "files": manifest["files"]})
+    payload = {"version": manifest.get("version", 2), "files": manifest["files"]}
+    for key in ("release", "update", "modules", "notes", "url", "sha256"):
+        if key in manifest:
+            payload[key] = manifest[key]
+    return canonical(payload)
 
 
 def sign_manifest(manifest, priv_hex, key_id=KEY_ID):

@@ -1,4 +1,5 @@
 import hashlib
+import os
 import threading
 
 from android_utils import copy_to_clipboard, run_on_ui_thread
@@ -6,13 +7,13 @@ from base_plugin import AppEvent, BasePlugin, HookResult, HookStrategy, MenuItem
 from client_utils import get_last_fragment, run_on_queue
 from com.exteragram.messenger.plugins import PluginsController
 from file_utils import FilesController
-from org.telegram.messenger import LocaleController, UserConfig
+from org.telegram.messenger import UserConfig
 from org.telegram.messenger.browser import Browser
 from ui.alert import AlertDialogBuilder
 from ui.bulletin import BulletinHelper
 from ui.settings import Divider, Header, Input, Selector, Switch, Text
 
-from . import api, backup, shz, sig
+from . import api, backup, i18n, integrity, quanta, shz, sig, update
 from .adblock import AdBlock, PROMO_REQUEST
 from .safe import guard, reports
 
@@ -25,11 +26,7 @@ WALLETS = {
 
 
 def tr(ru, en):
-    try:
-        code = str(LocaleController.getInstance().getCurrentLocale().getLanguage())
-    except Exception:
-        code = "en"
-    return ru if code in ("ru", "uk", "be") else en
+    return i18n.tr(ru, en)
 
 
 class FwmCore(BasePlugin):
@@ -39,12 +36,18 @@ class FwmCore(BasePlugin):
         self.keep = []
         self.menu_id = None
         self.files_secret = None
+        self.integrity_ok, self.integrity_detail = integrity.verify()
+        if not self.integrity_ok:
+            run_on_ui_thread(lambda: BulletinHelper.show_error(
+                "fwmCore: " + tr("файл изменён", "file modified") + " · " + self.integrity_detail))
+            return
         self.device_key()
         self.start_adblock()
         self.add_menu()
         self.register_files()
         self.add_on_send_message_hook()
         self.setup_api()
+        self.check_updates_on_start()
 
     def on_plugin_unload(self):
         api.uninstall()
@@ -70,6 +73,8 @@ class FwmCore(BasePlugin):
         pub = self.get_setting("dev_pub")
         priv = sig.load_device_priv()
         if priv and pub and sig.public_key(priv) == pub:
+            if self.get_setting("dev_priv"):
+                self.set_setting("dev_priv", "")
             return priv, pub
         old = self.get_setting("dev_priv")
         if old:
@@ -260,9 +265,24 @@ class FwmCore(BasePlugin):
             *[Text(text=name, icon="msg_copy", on_click=lambda *_, a=address: self.copy(a)) for name, address in WALLETS.items()],
         ]
 
+    @guard("language")
+    def toggle_lang(self, *_):
+        i18n.toggle()
+        run_on_ui_thread(self.refresh_settings)
+
+    @guard("language")
+    def on_lang(self, *_):
+        run_on_ui_thread(self.refresh_settings)
+
     @guard("settings", list)
     def create_settings(self):
+        current = "EN" if i18n.lang() == "en" else "RU"
+        index = {"auto": 0, "ru": 1, "en": 2}.get(i18n.choice(), 0)
         return [
+            Text(text=f"🌐 {current} / {'EN' if current == 'RU' else 'RU'}",
+                 icon="msg_settings", on_click=self.toggle_lang),
+            Selector(key="lang", text=tr("Язык интерфейса", "Interface language"), default=index,
+                     items=["Авто / Auto", "Русский", "English"], on_change=self.on_lang),
             Header(text=tr("Реклама", "Ads")),
             Switch(key="block_ads", text=tr("Блокировать рекламу", "Block ads"), default=False, on_change=self.on_ads),
             Selector(key="ad_engine", text=tr("Движок блокировки", "Ad block engine"), default=0,
@@ -290,6 +310,17 @@ class FwmCore(BasePlugin):
                  icon="msg_settings", create_sub_fragment=self.api_settings),
             Text(text=tr("Статус бэкендов", "Backend status"), icon="msg_info",
                  on_click=lambda *_: self.copy(self.shz_details())),
+            Header(text=tr("Целостность и обновления", "Integrity and updates")),
+            Text(text=tr("Самопроверка", "Self-check") + ": " + ("OK" if self.integrity_ok else self.integrity_detail),
+                 icon="msg_key", on_click=lambda *_: self.copy(integrity.summary())),
+            Text(text=tr("3 адаптированных модуля", "3 adapted modules") + ": " + self.module_summary(),
+                 icon="msg_info", on_click=lambda *_: self.copy(self.module_details())),
+            Text(text=tr("Проверить обновления", "Check for updates"), icon="msg_info",
+                 on_click=self.on_update_check),
+            Switch(key="update_auto", text=tr("Автопроверка при запуске", "Auto-check on start"), default=False),
+            Input(key="update_url", text=tr("URL манифеста обновлений", "Update manifest URL"), default=update.DEFAULT_URL),
+            Text(text=tr("Quanta! · Permission Gate", "Quanta! · Permission Gate") + ": " + self.quanta_summary(),
+                 icon="msg_settings", on_click=lambda *_: self.copy(quanta.guide())),
             Header(text=tr("Совместимость", "Compatibility")),
             *[Switch(key=f"compat_{pid}", text=name, default=False, on_change=lambda v, p=pid: self.on_compat(p, v)) for pid, name in COMPAT.items()],
             Header(text="fwmCore"),
@@ -308,6 +339,75 @@ class FwmCore(BasePlugin):
         adapter = getattr(fragment, "adapter", None)
         if adapter:
             adapter.update(True)
+
+    def module_summary(self):
+        mods = integrity.modules()
+        return f"{sum(1 for m in mods if m['ok'])}/{len(mods)}"
+
+    def module_details(self):
+        return "\n".join(
+            f"{m['name']} v{m['version']} · {'OK' if m['ok'] else 'MODIFIED'} · {m['upstream']}"
+            for m in integrity.modules()
+        )
+
+    def quanta_summary(self):
+        info = quanta.status()
+        if not info["present"]:
+            return tr("не установлен", "not installed")
+        if not info["master"]:
+            return tr("Permission Gate выключен", "Permission Gate off")
+        level = quanta.LEVELS.get(info["level"], "?")
+        return f"{level} · " + (tr("все разрешения", "all granted") if info["ok"]
+                                else tr("не хватает: ", "missing: ") + ", ".join(info["missing"]))
+
+    @guard("update")
+    def check_updates_on_start(self):
+        if not self.get_setting("update_auto", False):
+            return
+        url = str(self.get_setting("update_url", update.DEFAULT_URL) or update.DEFAULT_URL)
+        threading.Thread(target=lambda: self._update_check(url, silent=True), daemon=True).start()
+
+    @guard("update check")
+    def on_update_check(self, *_):
+        url = str(self.get_setting("update_url", update.DEFAULT_URL) or update.DEFAULT_URL)
+        BulletinHelper.show_info(tr("Проверка обновления…", "Checking update…"))
+        threading.Thread(target=lambda: self._update_check(url, silent=False), daemon=True).start()
+
+    def _update_check(self, url, silent=False):
+        info, err = update.check(url)
+        if err:
+            if not silent:
+                run_on_ui_thread(lambda: BulletinHelper.show_error("fwmCore: " + err))
+            return
+        if not info["newer"]:
+            if not silent:
+                run_on_ui_thread(lambda: BulletinHelper.show_info(
+                    f"fwmCore {integrity.MANIFEST.get('version', '?')}: " + tr("актуальная версия", "up to date")))
+            return
+        text = f"fwmCore {info['version']}\n{info['notes']}"
+        if silent:
+            run_on_ui_thread(lambda: BulletinHelper.show_info(text))
+        else:
+            run_on_ui_thread(lambda: self.confirm_dialog(
+                tr("Доступно обновление", "Update available"),
+                text,
+                lambda: self._update_download(info),
+            ))
+
+    def _update_download(self, info):
+        from file_utils import get_files_dir
+        dest = os.path.join(get_files_dir(), "fwmCore", "update_" + info["version"] + ".elyx")
+        def work():
+            path, err = update.download(info["url"], info["sha256"], dest)
+            if err:
+                run_on_ui_thread(lambda: BulletinHelper.show_error("fwmCore: " + err))
+                return
+            run_on_ui_thread(lambda: self.confirm_dialog(
+                tr("Установить обновление?", "Install update?"),
+                f"fwmCore {info['version']} · SHA-256 OK\n" + info["notes"],
+                lambda: update.open_install(path),
+            ))
+        threading.Thread(target=work, daemon=True).start()
 
     @guard("shz api")
     def setup_api(self):

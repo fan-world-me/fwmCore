@@ -3,6 +3,6 @@ name: fwmCore
 author: "@fan_world_me"
 app_version: ">=12.10.6"
 sdk_version: ">=1.4.4.3"
-version: "0.5.0"
-description: "**fwmCore**: перенос плагинов с настройками и подписью, блокировка рекламы, Shizuku/rish терминал и API с подтверждением доступа, команда .fwmCore export в чате.\n\nPlugin backup with ECDSA signatures, ad blocking, Shizuku/rish terminal and consent-based plugin API."
+version: "0.6.0"
+description: "**fwmCore**: перенос плагинов с настройками и подписью, блокировка рекламы, Shizuku/rish терминал и API, самопроверка целостности, автообновление, совместимость с Quanta!.\n\nSigned plugin backup, ad blocking, Shizuku API, self-integrity check, update checker and Quanta! compatibility."
 icon: fwmCoreIcons/0
