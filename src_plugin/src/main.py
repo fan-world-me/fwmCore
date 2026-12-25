@@ -13,7 +13,7 @@ from ui.alert import AlertDialogBuilder
 from ui.bulletin import BulletinHelper
 from ui.settings import Divider, Header, Input, Selector, Switch, Text
 
-from . import api, backup, i18n, integrity, shz, sig, terminal, update
+from . import api, backup, i18n, integrity, pyconsole, shz, sig, terminal, update
 from .adblock import AdBlock, PROMO_REQUEST
 from .safe import guard, reports
 
@@ -43,6 +43,7 @@ class FwmCore(BasePlugin):
                 "fwmCore: " + tr("файл изменён", "file modified") + " · " + self.integrity_detail))
             return
         self.device_key()
+        pyconsole.attach(self)
         self.start_adblock()
         self.add_menu()
         self.register_files()
@@ -51,6 +52,8 @@ class FwmCore(BasePlugin):
         self.check_updates_on_start()
 
     def on_plugin_unload(self):
+        pyconsole.reset()
+        pyconsole.attach(None)
         api.uninstall()
         if self.adblock:
             self.adblock.stop()

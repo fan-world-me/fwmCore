@@ -377,8 +377,8 @@ def run(cmd, pid=SELF, timeout=TIMEOUT, allow_unprivileged=True, quiet=False):
 
 
 def probe():
-    """Реальная проверка: выполняется ли команда с правами shell/root."""
     code, output = run("id -u", timeout=8, allow_unprivileged=False, quiet=True)
-    if code == 0 and output.strip() in ("0", "2000"):
+    lines = [line.strip() for line in _text(output).splitlines() if line.strip()]
+    if code == 0 and lines and lines[-1] in ("0", "2000"):
         return "ok"
     return "off" if _shizuku_apk() else "missing"
