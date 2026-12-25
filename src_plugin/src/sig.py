@@ -143,4 +143,6 @@ def verify_manifest(manifest, device_pub=None):
     pub = manifest.get("pub")
     if device_pub and pub and pub == device_pub and verify(data, signature, device_pub):
         return "device"
+    if pub and verify(data, signature, pub):
+        return "foreign"
     return "invalid"

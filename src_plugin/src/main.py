@@ -1,4 +1,5 @@
 import hashlib
+import threading
 
 from android_utils import copy_to_clipboard, run_on_ui_thread
 from base_plugin import AppEvent, BasePlugin, HookResult, HookStrategy, MenuItemData, MenuItemType
@@ -198,7 +199,7 @@ class FwmCore(BasePlugin):
                 chosen.get("data", False),
                 chosen.get("state", True),
                 priv=priv if chosen.get("sign", True) else None,
-                key_id=None if chosen.get("sign", True) else sig.KEY_ID,
+                key_id="fwmCore-device",
             ))
 
         backup.selection_dialog(
@@ -333,7 +334,7 @@ class FwmCore(BasePlugin):
             BulletinHelper.show_error(tr("Введите команду", "Enter a command"))
             return
         BulletinHelper.show_info(tr("Выполнение…", "Running…"))
-        run_on_queue(lambda: self._terminal_exec(cmd))
+        threading.Thread(target=lambda: self._terminal_exec(cmd), daemon=True).start()
 
     @guard("terminal exec")
     def _terminal_exec(self, cmd):
@@ -343,7 +344,7 @@ class FwmCore(BasePlugin):
         except Exception:
             timeout = shz.TIMEOUT
         code, output = shz.run(cmd, pid=shz.SELF, timeout=timeout)
-        text = f"$ {cmd}\n[{shz.last_backend()} · exit {code}]\n{output[:6000]}"
+        text = f"$ {cmd}\n[{shz.last_backend} · exit {code}]\n{output[:6000]}"
         run_on_ui_thread(lambda: (self.set_setting("shz_last", text), self.refresh_settings()))
 
     def confirm_dialog(self, title, message, on_ok):

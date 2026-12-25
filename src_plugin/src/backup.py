@@ -8,7 +8,7 @@ import zipfile
 
 import plugin_settings
 from android_utils import run_on_ui_thread
-from client_utils import PLUGINS_QUEUE, get_file_loader, get_last_fragment, run_on_queue, send_document
+from client_utils import get_file_loader, get_last_fragment, run_on_queue, send_document
 from com.exteragram.messenger.plugins import PluginsController
 from file_utils import get_cache_dir, get_files_dir, get_plugins_dir
 from hook_utils import find_class
@@ -24,6 +24,7 @@ EXT = pack.EXT
 FILENAME = pack.FILENAME
 COMMAND = "." + EXT
 MAX_FILE = 16 * 1024 * 1024
+RESERVED = ("userconfing", "userconfig", "mainconfig", "emojiconfig", "themeconfig", "plugin_settings", "notifications", "tgnet", "cache4", "plugins")
 
 try:
     from elyx import Callback
@@ -493,6 +494,13 @@ def dump_data(pid):
     return data if any(data.values()) else None
 
 
+def owned(pid, name, exact):
+    name = str(name)
+    if name.split(".")[0].lower() in RESERVED:
+        return False
+    return name in exact or name.startswith(pid + "_")
+
+
 def restore_data(pid, data):
     if not isinstance(data, dict):
         return
@@ -502,7 +510,7 @@ def restore_data(pid, data):
         ds_dir = os.path.join(files_dir, "datastores")
         for name, content in (data.get("datastores") or {}).items():
             try:
-                path = safe_join(ds_dir, name)
+                path = safe_join(ds_dir, name) if owned(pid, name, (pid + ".json",)) else None
                 if path:
                     os.makedirs(ds_dir, exist_ok=True)
                     with open(path, "w", encoding="utf-8") as f:
@@ -511,7 +519,7 @@ def restore_data(pid, data):
                 report("restore datastore")
         for name, encoded in (data.get("files") or {}).items():
             try:
-                path = safe_join(files_dir, name)
+                path = safe_join(files_dir, name) if owned(pid, name, (pid + ".json", pid + ".db")) else None
                 if path:
                     with open(path, "wb") as f:
                         f.write(base64.b64decode(encoded))
@@ -520,7 +528,7 @@ def restore_data(pid, data):
         for pname, entries in (data.get("prefs") or {}).items():
             try:
                 safe_name = os.path.basename(str(pname or "").replace("\\", "/"))
-                if not safe_name or safe_name in (".", "..") or ":" in safe_name:
+                if safe_name not in (pid, pid + "_prefs", "plugin_" + pid) or safe_name.lower() in RESERVED:
                     continue
                 existing = ctx.getSharedPreferences(safe_name, 0).getAll()
                 editor = ctx.getSharedPreferences(safe_name, 0).edit()
@@ -586,7 +594,6 @@ def export(peer_id, selected, include_settings, include_data, restore_state, pri
         peer_id = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId()
     run_on_ui_thread(lambda: send_document(peer_id, path, caption=f"fwmCore: {len(plugins)}"))
     toast(f"fwmCore: {len(plugins)} → {peer_id}")
-    run_on_queue(lambda: os.path.exists(path) and os.remove(path), PLUGINS_QUEUE, 15000)
     return path
 
 
@@ -708,6 +715,7 @@ def state_text(state):
         "author": "✓ @fan_world_me (ECDSA P-256)",
         "device": "✓ device key (ECDSA P-256)",
         "unsigned": "⚠ unsigned / без подписи",
+        "foreign": "⚠ чужой ключ / foreign key (data is not restored)",
         "invalid": "✗ invalid or modified / подпись неверна",
     }.get(state, "⚠ unknown")
 
@@ -797,7 +805,15 @@ def offer_import(message, with_settings, with_data, restore_state, force_enable,
 
 
 def open_import(path, with_settings, with_data, restore_state, force_enable, keep, device_pub=None):
-    plugins, settings, data, state, meta = pack.read(path, device_pub=device_pub)
+    try:
+        plugins, settings, data, state, meta = pack.read(path, device_pub=device_pub)
+    except Exception:
+        report("import read")
+        error(COMMAND + ": bad file / файл повреждён")
+        return
+    if state == "invalid":
+        error(COMMAND + ": " + state_text(state))
+        return
     plugins.pop(SELF, None)
     info = (meta.get("info") or {}).get("plugins") or {}
     status = state_text(state)
@@ -817,7 +833,7 @@ def open_import(path, with_settings, with_data, restore_state, force_enable, kee
             if not files:
                 continue
             values = settings.get(pid) if chosen.get("settings") else None
-            payload = data.get(pid) if chosen.get("data") else None
+            payload = data.get(pid) if chosen.get("data") and state in ("author", "device") else None
             enabled = bool(info.get(pid, {}).get("enabled", True)) if chosen.get("state") else bool(force_enable)
             run_on_queue(lambda p=pid, f=files, v=values, d=payload, e=enabled: install(p, f, v, d, keep, e))
 

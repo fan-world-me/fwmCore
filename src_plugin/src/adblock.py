@@ -199,7 +199,7 @@ class AdBlock:
         return bool(self.plugin.get_setting("block_ads", False))
 
     def mode(self):
-        return str(self.plugin.get_setting("ad_engine", "python"))
+        return "dex" if self.plugin.get_setting("ad_engine", 0) == 1 else "python"
 
     def start(self):
         self.stop()

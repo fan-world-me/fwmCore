@@ -1,11 +1,12 @@
 import re
 import sys
+import threading
 import types
 from collections import deque
 
 import plugin_settings
 from android_utils import run_on_ui_thread
-from client_utils import get_last_fragment, run_on_queue
+from client_utils import get_last_fragment
 from ui.alert import AlertDialogBuilder
 
 from . import shz
@@ -14,7 +15,7 @@ from .safe import guard, report
 NAME = "fwmcore_shizuku"
 ALIAS = "fwmCore_shizuku"
 VERSION = "1.0"
-PREFIX = "shz_"
+PREFIX = "shzgrant_"
 PID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_\-]{1,63}$")
 
 _plugin = None
@@ -148,7 +149,7 @@ def run(pid, cmd, done=None):
     except Exception:
         timeout = shz.TIMEOUT
     timeout = max(1, min(timeout, 120))
-    run_on_queue(lambda: _finish(done, shz.run(command, pid=pid, timeout=timeout)))
+    threading.Thread(target=lambda: _finish(done, shz.run(command, pid=pid, timeout=timeout)), daemon=True).start()
 
 
 def revoke(pid, refresh=True):

@@ -24,18 +24,11 @@ if [ "$(getprop ro.build.version.sdk)" -ge 34 ] && [ -w "$DEX" ]; then
 fi
 exec /system/bin/app_process -Djava.class.path="$DEX" /system/bin --nice-name=fwmCore_rish rikka.shizuku.shell.ShizukuShellLoader "$@"
 """
-RISH_DIRS = (
-    "/sdcard/Podcasts",
-    "/sdcard/Download",
-    "/sdcard/Documents",
-    "/sdcard",
-    "/storage/emulated/0/Podcasts",
-    "/storage/emulated/0/Download",
-)
 SHIZUKU_PKG = "moe.shizuku.privileged.api"
 
 log = deque(maxlen=LOG_LIMIT)
 last_backend = "none"
+_rish_cache = None
 
 
 def clean_cmd(cmd):
@@ -163,21 +156,29 @@ def _package_name():
         return "com.exteragram.messenger"
 
 
-def _rish_from_apk():
+def _shizuku_apk():
+    try:
+        from org.telegram.messenger import ApplicationLoader
+        pm = ApplicationLoader.applicationContext.getPackageManager()
+        try:
+            pkg = pm.getPermissionInfo("moe.shizuku.manager.permission.API_V23", 0).packageName
+        except Exception:
+            pkg = SHIZUKU_PKG
+        source = str(pm.getApplicationInfo(pkg, 0).sourceDir)
+        return source if os.path.isfile(source) else None
+    except Exception:
+        return None
+
+
+def _rish_from_apk(source):
     try:
         import zipfile
-        from org.telegram.messenger import ApplicationLoader
-        pkg = ApplicationLoader.applicationContext.getPackageManager()
-        info = pkg.getApplicationInfo(SHIZUKU_PKG, 0)
-        source = str(info.sourceDir)
-        if not source or not os.path.exists(source):
-            return None, None
         script = dex = None
         with zipfile.ZipFile(source) as archive:
             for name in archive.namelist():
-                if name.endswith("/rish") or name == "assets/rish":
+                if name == "assets/rish":
                     script = archive.read(name)
-                elif name.endswith("/rish_shizuku.dex") or name == "assets/rish_shizuku.dex":
+                elif name == "assets/rish_shizuku.dex":
                     dex = archive.read(name)
         return script, dex
     except Exception:
@@ -186,43 +187,27 @@ def _rish_from_apk():
 
 
 def _rish_files():
-    target_dir = _private_dir()
-    script_path = os.path.join(target_dir, "rish")
-    dex_path = os.path.join(target_dir, "rish_shizuku.dex")
-    if os.path.isfile(script_path) and os.path.isfile(dex_path) and os.path.getsize(dex_path) > 1000:
-        return script_path, dex_path
-    script = dex = None
-    for base in RISH_DIRS:
-        candidate_script = os.path.join(base, "rish")
-        candidate_dex = os.path.join(base, "rish_shizuku.dex")
-        try:
-            if os.path.isfile(candidate_dex) and os.path.getsize(candidate_dex) > 1000:
-                dex = open(candidate_dex, "rb").read()
-                if os.path.isfile(candidate_script):
-                    script = open(candidate_script, "rb").read()
-                break
-        except Exception:
-            continue
-    if dex is None:
-        script, dex = _rish_from_apk()
-    if dex is None:
+    global _rish_cache
+    source = _shizuku_apk()
+    if not source:
         return None, None
     try:
-        if script is None:
-            script = RISH_SCRIPT.encode("utf-8")
-        with open(dex_path, "wb") as f:
-            f.write(dex)
-        with open(script_path, "wb") as f:
-            f.write(script)
-        try:
-            os.chmod(dex_path, 0o400)
-        except Exception:
-            try:
-                from java.io import File
-                File(dex_path).setWritable(False)
-            except Exception:
-                pass
-        return script_path, dex_path
+        stamp = (source, os.path.getmtime(source))
+        if _rish_cache and _rish_cache[0] == stamp and all(map(os.path.isfile, _rish_cache[1])):
+            return _rish_cache[1]
+        script, dex = _rish_from_apk(source)
+        if dex is None:
+            return None, None
+        target_dir = _private_dir()
+        paths = (os.path.join(target_dir, "rish"), os.path.join(target_dir, "rish_shizuku.dex"))
+        for path, content in zip(paths, (script or RISH_SCRIPT.encode("utf-8"), dex)):
+            if os.path.exists(path):
+                os.remove(path)
+            with open(path, "wb") as f:
+                f.write(content)
+        os.chmod(paths[1], 0o400)
+        _rish_cache = (stamp, paths)
+        return paths
     except Exception:
         report("rish prepare")
         return None, None
@@ -249,7 +234,6 @@ def _spawn(argv, env=None, timeout=TIMEOUT):
 def _spawn_java(argv, env=None, timeout=TIMEOUT):
     try:
         from java.lang import ProcessBuilder, String
-        from java.util import HashMap
         builder = ProcessBuilder([String(x) for x in argv])
         builder.redirectErrorStream(True)
         if env:

@@ -12,7 +12,8 @@ FILENAME = "plugins.fwmCore"
 LIMIT = 64 * 1024 * 1024
 MAX_ENTRIES = 4096
 ID_RE = re.compile(r"[A-Za-z][A-Za-z0-9_\-]{1,63}")
-SECRETS = ("token", "password", "secret", "auth", "session", "cookie", "api_key", "apikey", "private", "privkey", "mnemonic", "_priv", "priv_", "shz_")
+SECRETS = ("token", "password", "secret", "auth_key", "authkey", "authorization", "session", "cookie", "api_key", "apikey", "private", "privkey", "mnemonic", "_priv", "priv_", "shz_", "shzgrant_")
+DROP = object()
 README = """# fwmCore backup (.fwmCore)
 
 ZIP archive. manifest.json lists every file with its SHA-256 and an ECDSA P-256 signature.
@@ -26,7 +27,7 @@ If a file is edited its hash no longer matches, and fwmCore reports the backup a
 
 def _clean_value(value, depth=0):
     if depth > 8:
-        return None
+        return DROP
     if isinstance(value, dict):
         result = {}
         for key, item in value.items():
@@ -34,14 +35,14 @@ def _clean_value(value, depth=0):
             if any(word in name.lower() for word in SECRETS):
                 continue
             cleaned = _clean_value(item, depth + 1)
-            if cleaned is not None:
+            if cleaned is not DROP:
                 result[name] = cleaned
         return result
     if isinstance(value, list):
-        return [item for x in value if (item := _clean_value(x, depth + 1)) is not None][:500]
-    if isinstance(value, (bool, int, float, str)):
+        return [item for x in value if (item := _clean_value(x, depth + 1)) is not DROP]
+    if value is None or isinstance(value, (bool, int, float, str)):
         return value
-    return None
+    return DROP
 
 
 def clean(settings):
@@ -51,7 +52,7 @@ def clean(settings):
         if any(word in name.lower() for word in SECRETS):
             continue
         cleaned = _clean_value(value)
-        if cleaned is not None:
+        if cleaned is not DROP:
             result[name] = cleaned
     return result
 
@@ -86,7 +87,7 @@ def build(plugins, settings=None, data=None, info=None, priv=None, key_id=None):
             raw = json.dumps(clean(values), ensure_ascii=False, default=str).encode("utf-8")
             files[f"data/{pid}.json"] = base64.b64encode(raw)
     if info:
-        files["info.json"] = json.dumps(clean(info), ensure_ascii=False, default=str).encode("utf-8")
+        files["info.json"] = json.dumps(info, ensure_ascii=False, default=str).encode("utf-8")
     files["README.md"] = README.encode("utf-8")
     manifest = {"version": 2, "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}}
     if priv:
@@ -128,7 +129,7 @@ def read(path, device_pub=None, verify_all=True):
                 if ID_RE.fullmatch(pid):
                     data[pid] = clean(json.loads(base64.b64decode(raw)))
             elif name == "info.json":
-                info = clean(json.loads(raw))
+                info = json.loads(raw)
         modified = seen != expected or not expected
         state = sig.verify_manifest(manifest, device_pub) if verify_all else "unsigned"
         if modified:
