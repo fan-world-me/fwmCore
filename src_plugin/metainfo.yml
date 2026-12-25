@@ -5,4 +5,4 @@ app_version: ">=12.10.6"
 sdk_version: ">=1.4.4.3"
 version: "0.7.0"
 description: "**fwmCore**: перенос плагинов с настройками, блокировка рекламы, терминал Shizuku.\n\nPlugin backup, ad blocking, Shizuku terminal."
-icon: fwmCoreIcons/0
+icon: fwnCoreIcons/0

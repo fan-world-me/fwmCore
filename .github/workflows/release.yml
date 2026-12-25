@@ -1,0 +1,87 @@
+name: Signed release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.7.0)"
+        required: true
+        default: "v0.7.0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Restore signing key
+        env:
+          FWMCORE_PRIVATE_JSON: ${{ secrets.FWMCORE_PRIVATE_JSON }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import pathlib
+          raw = os.environ["FWMCORE_PRIVATE_JSON"]
+          data = json.loads(raw)
+          assert len(data["priv"]) == 64, "invalid private key length"
+          path = pathlib.Path("tools/fwmcore_private.json")
+          path.write_text(raw.strip() + "\n", encoding="utf-8")
+          os.chmod(path, 0o600)
+          print("signing key restored:", data.get("key_id"), data["pub"][:16] + "...")
+          PY
+
+      - name: Build and verify signature
+        run: |
+          python tools/build.py
+          python - <<'PY'
+          import json
+          import pathlib
+          import sys
+          sys.path.insert(0, "src_plugin")
+          from src import sig
+          manifest = json.loads(pathlib.Path("src_plugin/src/integrity_data.py").read_text(encoding="utf-8").split("=", 1)[1])
+          state = sig.verify_manifest(manifest)
+          assert state == "author", f"unexpected signature state: {state}"
+          print("manifest verified:", state, manifest["version"], len(manifest["files"]), "files")
+          PY
+          python tools/archive.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fwmCore-release
+          path: |
+            dist/fwmCore.elyx
+            dist/fwmCore-source.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
+          fi
+          gh release view "$tag" >/dev/null 2>&1 && \
+            gh release upload "$tag" dist/fwmCore.elyx dist/fwmCore-source.zip --clobber || \
+            gh release create "$tag" dist/fwmCore.elyx dist/fwmCore-source.zip --title "fwmCore $tag" --generate-notes
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f tools/fwmcore_private.json

@@ -14,10 +14,6 @@ dist/
 *.eaf
 *.plugin
 
-# Local build scripts (kept in dist/fwmCore-source.zip)
-tools/build.py
-tools/archive.py
-
 # Caches
 __pycache__/
 *.pyc

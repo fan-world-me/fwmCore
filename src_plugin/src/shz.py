@@ -136,6 +136,13 @@ def _java_call(cmd, timeout):
 
 
 def _private_dir():
+    base = os.path.join("/sdcard", "Android", "data", _package_name(), "files", SELF)
+    try:
+        os.makedirs(base, exist_ok=True)
+        if os.path.isdir(base):
+            return base
+    except Exception:
+        pass
     try:
         from file_utils import get_files_dir
         base = os.path.join(get_files_dir(), SELF)
@@ -195,12 +202,12 @@ def _rish_files():
         stamp = (source, os.path.getmtime(source))
         if _rish_cache and _rish_cache[0] == stamp and all(map(os.path.isfile, _rish_cache[1])):
             return _rish_cache[1]
-        script, dex = _rish_from_apk(source)
-        if dex is None:
+        _, dex = _rish_from_apk(source)
+        if not dex or len(dex) < 1000:
             return None, None
         target_dir = _private_dir()
         paths = (os.path.join(target_dir, "rish"), os.path.join(target_dir, "rish_shizuku.dex"))
-        for path, content in zip(paths, (script or RISH_SCRIPT.encode("utf-8"), dex)):
+        for path, content in zip(paths, (RISH_SCRIPT.encode("utf-8"), dex)):
             if os.path.exists(path):
                 os.remove(path)
             with open(path, "wb") as f:

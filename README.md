@@ -41,7 +41,7 @@
 ```
 fwmCore/
 ├── src_plugin/                  — содержимое архива .elyx
-│   ├── metainfo.yml             — id, версия, иконка fwmCoreIcons/0
+│   ├── metainfo.yml             — id, версия, иконка fwnCoreIcons/0
 │   ├── refmap.yml
 │   ├── THIRD_PARTY.txt          — атрибуция и лицензии
 │   ├── strings/                 — strings_ru.yml, strings_en.yml
@@ -217,9 +217,9 @@ Quanta! при включённом `plugin_permissions_enabled` может вы
 python tools/build.py
 ```
 
-Скрипты `tools/build.py` и `tools/archive.py` в git не коммитятся (`.gitignore`), но входят в `dist/fwmCore-source.zip`. Результат: `dist/fwmCore.elyx`. Архив исходников без секретов: `python tools/archive.py` → `dist/fwmCore-source.zip` (явный список файлов, исключены `.git`, `examples/`, `__pycache__`, `tools/fwmcore_private.json`; скрипт сверяет содержимое на наличие приватного ключа). Проверки на ПК: `python tools/sign.py verify-backup dist/fwmCore.elyx` не применим к `.elyx` (это другой формат); для проверки модулей и подписи используйте локальные тесты из `AppData/Local/Temp/opencode/test_core.py` и `test_shz.py`.
+Скрипты `tools/build.py` и `tools/archive.py` лежат в git и входят в `dist/fwmCore-source.zip`. Приватный ключ не коммитится: для подписанной сборки через GitHub Actions он хранится в секрете репозитория `FWMCORE_PRIVATE_JSON`, а workflow `.github/workflows/release.yml` собирает, проверяет подпись и прикрепляет `dist/fwmCore.elyx` и `dist/fwmCore-source.zip` к релизу по тегу `v*` (или вручную через `workflow_dispatch`). Результат: `dist/fwmCore.elyx`. Архив исходников без секретов: `python tools/archive.py` → `dist/fwmCore-source.zip` (явный список файлов, исключены `.git`, `examples/`, `__pycache__`, `tools/fwmcore_private.json`; скрипт сверяет содержимое на наличие приватного ключа). Проверки на ПК: `python tools/sign.py verify-backup dist/fwmCore.elyx` не применим к `.elyx` (это другой формат); для проверки модулей и подписи используйте локальные тесты из `AppData/Local/Temp/opencode/test_core.py` и `test_shz.py`.
 
-Установка на телефон: скопируйте `dist/fwmCore.elyx` в `Android/media/com.exteragram.messenger/exteraGram/plugins/` и перезапустите exteraGram. Иконка `fwmCoreIcons/0` требует существующий стикерпак.
+Установка на телефон: скопируйте `dist/fwmCore.elyx` в `Android/media/com.exteragram.messenger/exteraGram/plugins/` и перезапустите exteraGram. Иконка `fwnCoreIcons/0` требует стикерпак с коротким именем `fwnCoreIcons` (создать через `@Stickers`, первым стикером загрузить `dist/fwnCoreIcons_0.png`, установить пак).
 
 ---
 
