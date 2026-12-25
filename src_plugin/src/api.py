@@ -9,7 +9,7 @@ from android_utils import run_on_ui_thread
 from client_utils import get_last_fragment
 from ui.alert import AlertDialogBuilder
 
-from . import shz
+from . import i18n, shz
 from .safe import guard, report
 
 NAME = "fwmcore_shizuku"
@@ -105,12 +105,11 @@ def _next_dialog():
                 return
             builder = AlertDialogBuilder(activity)
             builder.set_title("Shizuku API")
-            builder.set_message(
-                "Плагин «%s» сможет выполнять любые shell-команды через Shizuku/rish.\n\n"
-                "Это согласие пользователя, а не защита: все плагины работают в одном процессе." % pid
-            )
-            builder.set_positive_button("Разрешить", lambda d, w: (answer(True), d.dismiss()))
-            builder.set_negative_button("Отказать", lambda d, w: (answer(False), d.dismiss()))
+            builder.set_message(i18n.tr(
+                "Плагин «%s» сможет выполнять любые shell-команды через Shizuku.",
+                "Plugin '%s' will be able to run any shell command via Shizuku.") % pid)
+            builder.set_positive_button(i18n.tr("Разрешить", "Allow"), lambda d, w: (answer(True), d.dismiss()))
+            builder.set_negative_button(i18n.tr("Отказать", "Deny"), lambda d, w: (answer(False), d.dismiss()))
             builder.set_on_dismiss_listener(lambda d: answer(False))
             builder.create()
             builder.set_cancelable(False)

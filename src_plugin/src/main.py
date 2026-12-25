@@ -13,11 +13,10 @@ from ui.alert import AlertDialogBuilder
 from ui.bulletin import BulletinHelper
 from ui.settings import Divider, Header, Input, Selector, Switch, Text
 
-from . import api, backup, i18n, integrity, quanta, shz, sig, update
+from . import api, backup, i18n, integrity, shz, sig, terminal, update
 from .adblock import AdBlock, PROMO_REQUEST
 from .safe import guard, reports
 
-COMPAT = {"zwylib": "ZwyLib", "malware_blocker": "Malware Blocker", "quanta": "Quanta!"}
 LINKS = {"Telegram": "https://t.me/fan_world_me", "GitHub": "https://github.com/fan-world-me"}
 WALLETS = {
     "TON · USDT": "UQCIJ8yQ0aRF0AMJ7eptJG6t1epxm5yq7lcS60yEFEO_OWPg",
@@ -36,6 +35,8 @@ class FwmCore(BasePlugin):
         self.keep = []
         self.menu_id = None
         self.files_secret = None
+        self.shz_state = None
+        self.shz_checking = False
         self.integrity_ok, self.integrity_detail = integrity.verify()
         if not self.integrity_ok:
             run_on_ui_thread(lambda: BulletinHelper.show_error(
@@ -177,7 +178,6 @@ class FwmCore(BasePlugin):
             run_on_ui_thread(lambda: BulletinHelper.show_info(
                 f"fwmCore · {len(backup.installed())} plugins · "
                 f"{tr('реклама', 'ads')}: {'ON' if self.adblock and self.adblock.enabled() else 'OFF'} · "
-                f"key {self.fingerprint(sig.AUTHOR_KEY)} · "
                 f"shz {shz.status()['backend']}"
             ))
             return HookResult(strategy=HookStrategy.CANCEL)
@@ -199,8 +199,7 @@ class FwmCore(BasePlugin):
             ("settings", tr("Настройки", "Settings"), self.get_setting("export_settings", True)),
             ("data", tr("Данные и кэш", "Data and cache"), self.get_setting("export_data", False)),
             ("state", tr("Сохранить статус ВКЛ/ВЫКЛ", "Keep enabled status"), self.get_setting("export_state", True)),
-            ("sign", tr("Подписать моим ключом", "Sign with my key"), self.get_setting("sign_exports", True)),
-        ]
+            ]
 
         def confirm(selected, chosen):
             priv, _ = self.device_key()
@@ -210,7 +209,7 @@ class FwmCore(BasePlugin):
                 chosen.get("settings", True),
                 chosen.get("data", False),
                 chosen.get("state", True),
-                priv=priv if chosen.get("sign", True) else None,
+                priv=priv,
                 key_id="fwmCore-device",
             ))
 
@@ -243,12 +242,6 @@ class FwmCore(BasePlugin):
         if self.adblock:
             self.adblock.start() if enabled else self.adblock.stop()
 
-    @guard("compat")
-    def on_compat(self, pid, enabled):
-        if enabled and not PluginsController.getInstance().plugins.containsKey(pid):
-            self.set_setting(f"compat_{pid}", False, reload_settings=True)
-            BulletinHelper.show_error(f"{COMPAT[pid]}: " + tr("не установлен", "not installed"))
-
     @guard("link")
     def open_link(self, url):
         Browser.openUrl(get_last_fragment().getParentActivity(), url)
@@ -263,136 +256,88 @@ class FwmCore(BasePlugin):
             *[Text(text=name, icon="msg_link", on_click=lambda *_, u=url: self.open_link(u)) for name, url in LINKS.items()],
             Header(text=tr("Поддержать автора", "Support the author")),
             *[Text(text=name, icon="msg_copy", on_click=lambda *_, a=address: self.copy(a)) for name, address in WALLETS.items()],
+            Divider(),
+            Text(text=tr("Скопировать отчёт об ошибках", "Copy error report"), icon="msg_log",
+                 on_click=lambda *_: self.copy("\n".join(reports) or "OK")),
         ]
 
     @guard("language")
-    def toggle_lang(self, *_):
-        i18n.toggle()
-        run_on_ui_thread(self.refresh_settings)
-
-    @guard("language")
-    def on_lang(self, *_):
-        run_on_ui_thread(self.refresh_settings)
+    def on_lang(self, value):
+        def apply():
+            self.set_setting("lang", value, reload_settings=True)
+            if self.menu_id is not None:
+                self.remove_menu_item(self.menu_id)
+            self.add_menu()
+        run_on_ui_thread(apply)
 
     @guard("settings", list)
     def create_settings(self):
-        current = "EN" if i18n.lang() == "en" else "RU"
+        self.probe_shizuku()
         index = {"auto": 0, "ru": 1, "en": 2}.get(i18n.choice(), 0)
+        grants = api.grants()
         return [
-            Text(text=f"🌐 {current} / {'EN' if current == 'RU' else 'RU'}",
-                 icon="msg_settings", on_click=self.toggle_lang),
-            Selector(key="lang", text=tr("Язык интерфейса", "Interface language"), default=index,
-                     items=["Авто / Auto", "Русский", "English"], on_change=self.on_lang),
-            Header(text=tr("Реклама", "Ads")),
+            Selector(key="lang", text=tr("Язык", "Language"), default=index,
+                     items=[tr("Как в Telegram", "Same as Telegram"), "Русский", "English"], on_change=self.on_lang),
             Switch(key="block_ads", text=tr("Блокировать рекламу", "Block ads"), default=False, on_change=self.on_ads),
-            Selector(key="ad_engine", text=tr("Движок блокировки", "Ad block engine"), default=0,
-                     items=["Python (AdBlock)", "DEX (Hide Proxy Sponsor)"], on_change=lambda *_: self.on_ads(self.adblock.enabled() if self.adblock else False)),
-            Header(text=tr("Команда в чате", "Chat command")),
-            Input(key="trigger_command", text=tr("Команда экспорта", "Export command"), default=backup.COMMAND),
-            Text(text=tr("Меню экспорта → Избранное", "Export menu → Saved Messages"), icon="msg_send", on_click=lambda *_: self.export_to_saved()),
+            Switch(key="update_auto", text=tr("Автообновление", "Auto-update"), default=False),
+            Header(text="Shizuku"),
+            Text(text=terminal.status_text(self.shz_state), icon="msg_info", on_click=lambda *_: self.probe_shizuku(True)),
+            Text(text=tr("Терминал", "Terminal"), icon="msg_log", on_click=self.open_terminal),
+            *([Text(text=tr("Доступы плагинов", "Plugin access") + f" · {len(grants)}",
+                    icon="msg_settings", create_sub_fragment=self.api_settings)] if grants else []),
+            Header(text=tr("Перенос плагинов", "Plugin transfer")),
+            Text(text=tr("Экспорт в Избранное", "Export to Saved Messages"), icon="msg_send", on_click=lambda *_: self.export_to_saved()),
+            Input(key="trigger_command", text=tr("Команда в чате", "Chat command"), default=backup.COMMAND),
             Switch(key="export_settings", text=tr("Экспорт настроек", "Export settings"), default=True),
             Switch(key="export_data", text=tr("Экспорт данных и кэша", "Export data and cache"), default=False),
             Switch(key="export_state", text=tr("Сохранять статус ВКЛ/ВЫКЛ", "Keep enabled status"), default=True),
-            Switch(key="sign_exports", text=tr("Подписывать моим ключом", "Sign with my key"), default=True),
-            Header(text=tr("Импорт", "Import")),
             Switch(key="import_settings", text=tr("Восстанавливать настройки", "Restore settings"), default=True),
             Switch(key="import_data", text=tr("Восстанавливать данные и кэш", "Restore data and cache"), default=False),
             Switch(key="restore_state", text=tr("Статус как при экспорте", "Same status as exported"), default=True,
                    on_change=lambda v: run_on_ui_thread(self.refresh_settings)),
             *([Switch(key="force_enable", text=tr("Включать принудительно", "Force enable"), default=False)] if not self.get_setting("restore_state", True) else []),
-            Divider(text=tr("Открой файл .fwmCore в чате или напиши .fwmCore export", "Open a .fwmCore file in chat or send .fwmCore export")),
-            Header(text=tr("Shizuku и терминал", "Shizuku and terminal")),
-            Switch(key="shz_api", text=tr("API для плагинов", "API for plugins"), default=True,
-                   on_change=self.on_shz_toggle),
-            Text(text=tr("Терминал (rish)", "Terminal (rish)") + " · " + self.shz_summary(),
-                 icon="msg_key", create_sub_fragment=self.terminal),
-            Text(text=tr("Доступы API и лог", "API access and log") + f" · {len(api.grants())}",
-                 icon="msg_settings", create_sub_fragment=self.api_settings),
-            Text(text=tr("Статус бэкендов", "Backend status"), icon="msg_info",
-                 on_click=lambda *_: self.copy(self.shz_details())),
-            Header(text=tr("Целостность и обновления", "Integrity and updates")),
-            Text(text=tr("Самопроверка", "Self-check") + ": " + ("OK" if self.integrity_ok else self.integrity_detail),
-                 icon="msg_key", on_click=lambda *_: self.copy(integrity.summary())),
-            Text(text=tr("3 адаптированных модуля", "3 adapted modules") + ": " + self.module_summary(),
-                 icon="msg_info", on_click=lambda *_: self.copy(self.module_details())),
-            Text(text=tr("Проверить обновления", "Check for updates"), icon="msg_info",
-                 on_click=self.on_update_check),
-            Switch(key="update_auto", text=tr("Автопроверка при запуске", "Auto-check on start"), default=False),
-            Input(key="update_url", text=tr("URL манифеста обновлений", "Update manifest URL"), default=update.DEFAULT_URL),
-            Text(text=tr("Quanta! · Permission Gate", "Quanta! · Permission Gate") + ": " + self.quanta_summary(),
-                 icon="msg_settings", on_click=lambda *_: self.copy(quanta.guide())),
-            Header(text=tr("Совместимость", "Compatibility")),
-            *[Switch(key=f"compat_{pid}", text=name, default=False, on_change=lambda v, p=pid: self.on_compat(p, v)) for pid, name in COMPAT.items()],
-            Header(text="fwmCore"),
-            Text(text=tr("Ключ автора", "Author key") + ": " + self.fingerprint(sig.AUTHOR_KEY), icon="msg_key",
-                 on_click=lambda *_: self.copy(sig.AUTHOR_KEY)),
-            Text(text=tr("Ключ устройства", "Device key") + ": " + self.fingerprint(self.get_setting("dev_pub") or ""), icon="msg_key",
-                 on_click=lambda *_: self.copy(self.get_setting("dev_pub") or "")),
-            Text(text=tr("Скопировать отчёт об ошибках", "Copy error report"), icon="msg_log",
-                 on_click=lambda *_: self.copy("\n".join(reports) or "OK")),
-            Text(text=tr("Инфо", "Info"), icon="msg_info", create_sub_fragment=self.info),
+            Divider(),
+            Text(text=tr("О плагине", "About"), icon="msg_info", create_sub_fragment=self.info),
         ]
+
+    @guard("shizuku probe")
+    def probe_shizuku(self, force=False):
+        if self.shz_checking or (self.shz_state and not force):
+            return
+        self.shz_checking = True
+
+        def work():
+            try:
+                self.shz_state = shz.probe()
+            finally:
+                self.shz_checking = False
+            run_on_ui_thread(self.refresh_settings)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    @guard("terminal")
+    def open_terminal(self, *_):
+        try:
+            timeout = max(1, min(int(self.get_setting("shz_timeout", shz.TIMEOUT)), 120))
+        except Exception:
+            timeout = shz.TIMEOUT
+        run_on_ui_thread(lambda: terminal.show(timeout))
 
     @guard("refresh")
     def refresh_settings(self):
-        fragment = get_last_fragment()
-        adapter = getattr(fragment, "adapter", None)
-        if adapter:
-            adapter.update(True)
-
-    def module_summary(self):
-        mods = integrity.modules()
-        return f"{sum(1 for m in mods if m['ok'])}/{len(mods)}"
-
-    def module_details(self):
-        return "\n".join(
-            f"{m['name']} v{m['version']} · {'OK' if m['ok'] else 'MODIFIED'} · {m['upstream']}"
-            for m in integrity.modules()
-        )
-
-    def quanta_summary(self):
-        info = quanta.status()
-        if not info["present"]:
-            return tr("не установлен", "not installed")
-        if not info["master"]:
-            return tr("Permission Gate выключен", "Permission Gate off")
-        level = quanta.LEVELS.get(info["level"], "?")
-        return f"{level} · " + (tr("все разрешения", "all granted") if info["ok"]
-                                else tr("не хватает: ", "missing: ") + ", ".join(info["missing"]))
+        rev = int(self.get_setting("ui_rev", 0) or 0)
+        self.set_setting("ui_rev", rev + 1, reload_settings=True)
 
     @guard("update")
     def check_updates_on_start(self):
         if not self.get_setting("update_auto", False):
             return
-        url = str(self.get_setting("update_url", update.DEFAULT_URL) or update.DEFAULT_URL)
-        threading.Thread(target=lambda: self._update_check(url, silent=True), daemon=True).start()
+        threading.Thread(target=self._update_check, daemon=True).start()
 
-    @guard("update check")
-    def on_update_check(self, *_):
-        url = str(self.get_setting("update_url", update.DEFAULT_URL) or update.DEFAULT_URL)
-        BulletinHelper.show_info(tr("Проверка обновления…", "Checking update…"))
-        threading.Thread(target=lambda: self._update_check(url, silent=False), daemon=True).start()
-
-    def _update_check(self, url, silent=False):
-        info, err = update.check(url)
-        if err:
-            if not silent:
-                run_on_ui_thread(lambda: BulletinHelper.show_error("fwmCore: " + err))
-            return
-        if not info["newer"]:
-            if not silent:
-                run_on_ui_thread(lambda: BulletinHelper.show_info(
-                    f"fwmCore {integrity.MANIFEST.get('version', '?')}: " + tr("актуальная версия", "up to date")))
-            return
-        text = f"fwmCore {info['version']}\n{info['notes']}"
-        if silent:
-            run_on_ui_thread(lambda: BulletinHelper.show_info(text))
-        else:
-            run_on_ui_thread(lambda: self.confirm_dialog(
-                tr("Доступно обновление", "Update available"),
-                text,
-                lambda: self._update_download(info),
-            ))
+    def _update_check(self):
+        info, err = update.check(update.DEFAULT_URL)
+        if not err and info["newer"]:
+            self._update_download(info)
 
     def _update_download(self, info):
         from file_utils import get_files_dir
@@ -404,55 +349,14 @@ class FwmCore(BasePlugin):
                 return
             run_on_ui_thread(lambda: self.confirm_dialog(
                 tr("Установить обновление?", "Install update?"),
-                f"fwmCore {info['version']} · SHA-256 OK\n" + info["notes"],
+                f"fwmCore {info['version']}\n" + info["notes"],
                 lambda: update.open_install(path),
             ))
         threading.Thread(target=work, daemon=True).start()
 
     @guard("shz api")
     def setup_api(self):
-        if self.get_setting("shz_api", True):
-            api.install(self)
-        else:
-            api.uninstall()
-
-    @guard("shz toggle")
-    def on_shz_toggle(self, enabled):
-        self.setup_api()
-        run_on_ui_thread(self.refresh_settings)
-
-    def shz_summary(self):
-        info = shz.status()
-        name = info["backend"]
-        if name == "none":
-            return tr("Shizuku не найден", "Shizuku not found")
-        kind = tr("привилегированный", "privileged") if info["privileged"] else tr("без привилегий", "unprivileged")
-        return f"{name} · {kind} · uid {info['uid']}"
-
-    def shz_details(self):
-        info = shz.status()
-        return "\n".join(f"{key}: {'YES' if value else 'NO'}" for key, value in info.items()
-                         if isinstance(value, bool))
-
-    @guard("terminal")
-    def run_terminal(self, *_):
-        cmd = str(self.get_setting("shz_cmd", "") or "").strip()
-        if not cmd:
-            BulletinHelper.show_error(tr("Введите команду", "Enter a command"))
-            return
-        BulletinHelper.show_info(tr("Выполнение…", "Running…"))
-        threading.Thread(target=lambda: self._terminal_exec(cmd), daemon=True).start()
-
-    @guard("terminal exec")
-    def _terminal_exec(self, cmd):
-        timeout = self.get_setting("shz_timeout", shz.TIMEOUT)
-        try:
-            timeout = max(1, min(int(timeout), 120))
-        except Exception:
-            timeout = shz.TIMEOUT
-        code, output = shz.run(cmd, pid=shz.SELF, timeout=timeout)
-        text = f"$ {cmd}\n[{shz.last_backend} · exit {code}]\n{output[:6000]}"
-        run_on_ui_thread(lambda: (self.set_setting("shz_last", text), self.refresh_settings()))
+        api.install(self)
 
     def confirm_dialog(self, title, message, on_ok):
         def show():
@@ -493,25 +397,6 @@ class FwmCore(BasePlugin):
         self.set_setting("shz_last", "")
         run_on_ui_thread(self.refresh_settings)
 
-    @guard("terminal page", list)
-    def terminal(self):
-        last = str(self.get_setting("shz_last", "") or "")
-        return [
-            Header(text=tr("Терминал · Shizuku rish", "Terminal · Shizuku rish")),
-            Divider(text=self.shz_summary()),
-            Input(key="shz_cmd", text=tr("Команда", "Command"), default=""),
-            Text(text=tr("▶ Выполнить", "▶ Run"), icon="msg_send", on_click=self.run_terminal),
-            Text(text=tr("Скопировать вывод", "Copy output"), icon="msg_copy",
-                 on_click=lambda *_: self.copy(last) if last else None),
-            Text(text=tr("Очистить вывод", "Clear output"), icon="msg_delete", on_click=lambda *_: self.clear_log()),
-            Divider(text=tr("Бэкенды: SDK → Java Shizuku → rish → su → sh", "Backends: SDK → Java Shizuku → rish → su → sh")),
-            Header(text=tr("Вывод", "Output")),
-            *([Text(text=last, icon="msg_text")] if last else []),
-            *[Text(text=f"[{item['time']}] {item['pid']} · {item['backend']} · exit {item['code']}\n"
-                        f"$ {item['cmd']}\n{item['output'][:900]}")
-              for item in list(shz.log)[-6:]],
-        ]
-
     @guard("api page", list)
     def api_settings(self):
         granted = api.grants()
@@ -528,7 +413,6 @@ class FwmCore(BasePlugin):
             Text(text=tr("Открыть лог", "Open log"), icon="msg_log", create_sub_fragment=self.command_log),
             Text(text=tr("Скопировать лог", "Copy log"), icon="msg_copy", on_click=lambda *_: self.copy(shz.format_log())),
             Text(text=tr("Очистить лог", "Clear log"), icon="msg_delete", on_click=lambda *_: self.clear_log()),
-            Divider(text=f"{api.NAME} v{api.VERSION}"),
         ]
 
     @guard("command log", list)
