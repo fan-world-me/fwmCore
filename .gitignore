@@ -1,0 +1,24 @@
+# Secrets
+tools/fwmcore_private.json
+tools/fwncore_private.json
+*.private.json
+.env
+
+# Third-party examples and local study files
+examples/
+
+# Built artifacts
+dist/
+*.elyx
+*.zip
+*.eaf
+*.plugin
+
+# Local build scripts (kept in dist/fwmCore-source.zip)
+tools/build.py
+tools/archive.py
+
+# Caches
+__pycache__/
+*.pyc
+*.log
