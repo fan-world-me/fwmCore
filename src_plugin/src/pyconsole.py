@@ -350,6 +350,13 @@ def _python(code):
         return traceback.format_exc().rstrip()
 
 
+SHELL_HEADS = frozenset((
+    "id", "ls", "cat", "pm", "am", "getprop", "setprop", "dumpsys", "chmod", "chown",
+    "ps", "echo", "input", "settings", "logcat", "mkdir", "rm", "cp", "mv", "su", "sh",
+    "grep", "find", "head", "tail", "wc", "uname", "whoami", "pwd", "cd", "kill",
+))
+
+
 def execute(line):
     cmd = (line or "").strip()
     if not cmd:
@@ -379,8 +386,8 @@ def execute(line):
         return _install_hook(rest)
     if head == "status":
         return json.dumps(shz.status(), ensure_ascii=False)
-    if head == "sh" or cmd.startswith("$"):
-        shell = rest if head == "sh" else cmd[1:].strip()
+    if head == "sh" or cmd.startswith("$") or head in SHELL_HEADS:
+        shell = rest if head == "sh" else (cmd[1:].strip() if cmd.startswith("$") else cmd)
         if not shell:
             return i18n.tr("Использование: sh <команда>", "Usage: sh <command>")
         code, output = shz.run(shell)

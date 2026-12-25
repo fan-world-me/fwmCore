@@ -9,10 +9,10 @@ MANIFEST = {
   "src/backup.py": "57e6d87004db2b99fba4a9c4962207a5123a965fdb3cb6a51d5e10b04e5d403c",
   "src/i18n.py": "b80bd982e7f141a9d9ce230669209563167dd3f65632958310a21b7283897f5b",
   "src/integrity.py": "dffa0616798cbb82aab38004877ea69d58093d5e3bd827106e1584feb307525f",
-  "src/main.py": "417d9e404965fe2844c19ad6e3b2da277e71215d324822a65564d2139a77e59b",
+  "src/main.py": "31184866e745cfe92360646b0a9945083165fb38b65faea4e149147bfbb0e2f6",
   "src/pack.py": "5c4d6cd0bf318889b88f602d12f1a76af34540d397dfb190df2a339ffcbf1321",
   "src/pubkey.py": "14784ba244b8450a6afebaaf48a335fe672b7574a51f35227d4734211295519d",
-  "src/pyconsole.py": "f4ab5a1d6e21906ff9dbcc9afd42d0b0a5a64c6ddfc20e9e45bc567afbc9942c",
+  "src/pyconsole.py": "1fc26792a5c8f954504212e769272b14d4ba1046b492911c3416a5163caa4336",
   "src/quanta.py": "1e8f8b5dddee776226931183c90c31984bb83c9fb5b3fe40bff3f4e7a98ef77b",
   "src/safe.py": "725755e4223e5e4c371720ff67d6ffcbdca43806287853a6c44fcc9f1516737b",
   "src/shz.py": "4dd26fe5a288e7d9d7449212d46d44f327c8c8451fe8c2ef4c729faf373ab858",
@@ -41,7 +41,7 @@ MANIFEST = {
    "sha256": "57e6d87004db2b99fba4a9c4962207a5123a965fdb3cb6a51d5e10b04e5d403c"
   }
  },
- "signature": "XBurkwG7KxzeJoYJuatofSTUZohNwd5Z1PSr5E5MwgsAPO1FsIWaJ+4GW18WSq8xzBx2zv1nwPMcUP7DAQ3CeA==",
+ "signature": "sYugvY2TbfjNaTWmyCCFb6bMU0AwMvfYdkOFN6YLDmtF+7NDhEyrnaVI1W48mrdpz6eiS32Lrq+My62TgqBsTA==",
  "key": "fwmCore-1",
  "signed_by": "@fan_world_me",
  "pub": "04382d19ab5cc087837491a60a4e674834ebfbb6f34bb38249c9dec5bd76f116f48e7cd2146794d2e618032f564b3ba0281317bfae1431853a2582c1f15e38069e"

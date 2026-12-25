@@ -7,11 +7,10 @@ from base_plugin import AppEvent, BasePlugin, HookResult, HookStrategy, MenuItem
 from client_utils import get_last_fragment, run_on_queue
 from com.exteragram.messenger.plugins import PluginsController
 from file_utils import FilesController
-from org.telegram.messenger import UserConfig
 from org.telegram.messenger.browser import Browser
 from ui.alert import AlertDialogBuilder
 from ui.bulletin import BulletinHelper
-from ui.settings import Divider, Header, Input, Selector, Switch, Text
+from ui.settings import Divider, Header, Selector, Switch, Text
 
 from . import api, backup, i18n, integrity, pyconsole, shz, sig, terminal, update
 from .adblock import AdBlock, PROMO_REQUEST
@@ -172,10 +171,26 @@ class FwmCore(BasePlugin):
         if not isinstance(getattr(params, "message", None), str):
             return HookResult()
         text = params.message.strip()
-        command = str(self.get_setting("trigger_command", backup.COMMAND))
+        command = backup.COMMAND
         peer = getattr(params, "peer", 0)
         if text == command or text == command + " export":
             run_on_queue(lambda: self.prepare_export(peer))
+            return HookResult(strategy=HookStrategy.CANCEL)
+        if text == command + " import":
+            message = self.find_import_message()
+            if message is None:
+                run_on_ui_thread(lambda: BulletinHelper.show_error(
+                    tr("В этом чате нет файла .fwmCore", "No .fwmCore file in this chat")))
+            else:
+                run_on_ui_thread(lambda m=message: backup.offer_import(
+                    m,
+                    self.get_setting("import_settings", True),
+                    self.get_setting("import_data", False),
+                    self.get_setting("restore_state", True),
+                    self.get_setting("force_enable", False),
+                    self.keep,
+                    self.get_setting("dev_pub"),
+                ))
             return HookResult(strategy=HookStrategy.CANCEL)
         if text == command + " status":
             run_on_ui_thread(lambda: BulletinHelper.show_info(
@@ -223,10 +238,24 @@ class FwmCore(BasePlugin):
             confirm,
         )
 
-    @guard("export saved")
-    def export_to_saved(self):
-        peer = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId()
-        self.prepare_export(peer)
+    @guard("import find")
+    def find_import_message(self):
+        try:
+            fragment = get_last_fragment()
+            messages = fragment.getMessages() if fragment else None
+            if messages is None:
+                return None
+            for index in range(messages.size() - 1, -1, -1):
+                message = messages.get(index)
+                try:
+                    name = str(message.getDocumentName() or "")
+                except Exception:
+                    continue
+                if name.lower().endswith("." + backup.EXT):
+                    return message
+        except Exception:
+            pass
+        return None
 
     def pre_request_hook(self, request_name, account, request):
         if request_name == PROMO_REQUEST and self.adblock and self.adblock.enabled():
@@ -289,18 +318,29 @@ class FwmCore(BasePlugin):
             *([Text(text=tr("Доступы плагинов", "Plugin access") + f" · {len(grants)}",
                     icon="msg_settings", create_sub_fragment=self.api_settings)] if grants else []),
             Header(text=tr("Перенос плагинов", "Plugin transfer")),
-            Text(text=tr("Экспорт в Избранное", "Export to Saved Messages"), icon="msg_send", on_click=lambda *_: self.export_to_saved()),
-            Input(key="trigger_command", text=tr("Команда в чате", "Chat command"), default=backup.COMMAND),
-            Switch(key="export_settings", text=tr("Экспорт настроек", "Export settings"), default=True),
-            Switch(key="export_data", text=tr("Экспорт данных и кэша", "Export data and cache"), default=False),
+            Text(text=tr("Экспорт", "Export"), icon="msg_send", create_sub_fragment=self.export_settings),
+            Text(text=tr("Импорт", "Import"), icon="msg_download", create_sub_fragment=self.import_settings),
+            Divider(),
+            Text(text=tr("О плагине", "About"), icon="msg_info", create_sub_fragment=self.info),
+        ]
+
+    @guard("settings", list)
+    def export_settings(self):
+        return [
+            Switch(key="export_settings", text=tr("Настройки", "Settings"), default=True),
+            Switch(key="export_data", text=tr("Данные и кэш", "Data and cache"), default=False),
             Switch(key="export_state", text=tr("Сохранять статус ВКЛ/ВЫКЛ", "Keep enabled status"), default=True),
+        ]
+
+    @guard("settings", list)
+    def import_settings(self):
+        return [
             Switch(key="import_settings", text=tr("Восстанавливать настройки", "Restore settings"), default=True),
             Switch(key="import_data", text=tr("Восстанавливать данные и кэш", "Restore data and cache"), default=False),
             Switch(key="restore_state", text=tr("Статус как при экспорте", "Same status as exported"), default=True,
                    on_change=lambda v: run_on_ui_thread(self.refresh_settings)),
-            *([Switch(key="force_enable", text=tr("Включать принудительно", "Force enable"), default=False)] if not self.get_setting("restore_state", True) else []),
-            Divider(),
-            Text(text=tr("О плагине", "About"), icon="msg_info", create_sub_fragment=self.info),
+            *([Switch(key="force_enable", text=tr("Включать принудительно", "Force enable"), default=False)]
+              if not self.get_setting("restore_state", True) else []),
         ]
 
     @guard("shizuku probe")
