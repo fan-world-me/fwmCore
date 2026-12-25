@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import os
 import secrets
 
 from .pubkey import AUTHOR_KEY, KEY_ID
@@ -146,3 +147,34 @@ def verify_manifest(manifest, device_pub=None):
     if pub and verify(data, signature, pub):
         return "foreign"
     return "invalid"
+
+
+def device_key_path():
+    from file_utils import get_files_dir
+    return os.path.join(get_files_dir(), "fwmCore", "device.key")
+
+
+def load_device_priv():
+    try:
+        path = device_key_path()
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                return f.read().strip() or None
+    except Exception:
+        pass
+    return None
+
+
+def save_device_priv(priv):
+    try:
+        path = device_key_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(priv)
+        try:
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False

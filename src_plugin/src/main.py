@@ -67,12 +67,19 @@ class FwmCore(BasePlugin):
 
     @guard("device key")
     def device_key(self):
-        priv = self.get_setting("dev_priv")
         pub = self.get_setting("dev_pub")
-        if not priv or not pub:
+        priv = sig.load_device_priv()
+        if priv and pub and sig.public_key(priv) == pub:
+            return priv, pub
+        old = self.get_setting("dev_priv")
+        if old:
+            priv = str(old)
+            pub = sig.public_key(priv)
+        else:
             priv, pub = sig.generate_key()
-            self.set_setting("dev_priv", priv)
-            self.set_setting("dev_pub", pub)
+        sig.save_device_priv(priv)
+        self.set_setting("dev_priv", "")
+        self.set_setting("dev_pub", pub)
         return priv, pub
 
     def fingerprint(self, pub):
