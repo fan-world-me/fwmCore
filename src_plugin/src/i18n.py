@@ -32,7 +32,7 @@ def _load():
         return
     LOADED = True
     try:
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        root = os.path.dirname(os.path.dirname(os.path.abspath(_load.__code__.co_filename)))
         try:
             import yaml
             parse = yaml.safe_load
@@ -50,7 +50,10 @@ def _load():
 def choice():
     try:
         values = dict(plugin_settings.get_all_settings(SELF) or {})
-        return str(values.get("lang", "auto") or "auto")
+        value = values.get("lang", 0)
+        # Selector хранит номер пункта, а не код языка
+        names = {"0": "auto", "1": "ru", "2": "en"}
+        return names.get(str(value), str(value))
     except Exception:
         return "auto"
 
@@ -71,19 +74,3 @@ def tr(ru, en):
     _load()
     code = lang()
     return CATALOGS[code].get(ru) or (ru if code == "ru" else en)
-
-
-def set_choice(value):
-    if value not in ("auto", "ru", "en"):
-        return
-    try:
-        plugin_settings.set_setting(SELF, "lang", value)
-    except Exception:
-        report("i18n set")
-
-
-def toggle():
-    code = lang()
-    nxt = "en" if code == "ru" else "ru"
-    set_choice(nxt)
-    return nxt

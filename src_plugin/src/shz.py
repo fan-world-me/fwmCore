@@ -335,7 +335,7 @@ def last_result():
     return list(log)[-1] if log else None
 
 
-def run(cmd, pid=SELF, timeout=TIMEOUT, allow_unprivileged=True):
+def run(cmd, pid=SELF, timeout=TIMEOUT, allow_unprivileged=True, quiet=False):
     global last_backend
     command = clean_cmd(cmd)
     if not command:
@@ -359,9 +359,19 @@ def run(cmd, pid=SELF, timeout=TIMEOUT, allow_unprivileged=True):
             continue
         code, output = _normalize(result)
         last_backend = name
-        record(pid, command, code, output, name)
+        if not quiet:
+            record(pid, command, code, output, name)
         return code, output
     detail = "; ".join(attempts) or "no backend"
     last_backend = "none"
-    record(pid, command, -1, detail, "none")
+    if not quiet:
+        record(pid, command, -1, detail, "none")
     return -1, detail
+
+
+def probe():
+    """Реальная проверка: выполняется ли команда с правами shell/root."""
+    code, output = run("id -u", timeout=8, allow_unprivileged=False, quiet=True)
+    if code == 0 and output.strip() in ("0", "2000"):
+        return "ok"
+    return "off" if _shizuku_apk() else "missing"

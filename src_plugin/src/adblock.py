@@ -198,9 +198,6 @@ class AdBlock:
     def enabled(self):
         return bool(self.plugin.get_setting("block_ads", False))
 
-    def mode(self):
-        return "dex" if self.plugin.get_setting("ad_engine", 0) == 1 else "python"
-
     def start(self):
         self.stop()
         if not self.enabled():
@@ -211,12 +208,10 @@ class AdBlock:
                 self.request_installed = True
             except Exception:
                 report("adblock request")
-        if self.mode() == "dex":
-            self.backend = DexSponsor(self.enabled)
-            self.backend.start()
-        else:
-            self._install_method_hooks()
-            self.clean()
+        self._install_method_hooks()
+        self.backend = DexSponsor(self.enabled)
+        self.backend.start()
+        self.clean()
 
     def stop(self):
         if isinstance(self.backend, DexSponsor):
@@ -232,17 +227,13 @@ class AdBlock:
     def clean(self):
         if not self.enabled():
             return
-        if isinstance(self.backend, DexSponsor):
+        if self.backend:
             self.backend.clean()
-        else:
-            self._cleanup_all_accounts_soon()
+        self._cleanup_all_accounts_soon()
 
     def on_app_event(self, event):
         if event in (AppEvent.START, AppEvent.RESUME):
-            if isinstance(self.backend, DexSponsor):
-                self.backend.on_app_event(event)
-            else:
-                self.clean()
+            self.clean()
 
     def _install_method_hooks(self):
         promo = PromoNoOpHook(self.enabled, self._cleanup_messages_controller)

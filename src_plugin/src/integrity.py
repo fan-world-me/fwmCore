@@ -31,7 +31,7 @@ def own_path():
                 return root
     except Exception:
         pass
-    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.dirname(os.path.dirname(os.path.abspath(own_path.__code__.co_filename)))
 
 
 def own_hashes(path=None):

@@ -711,19 +711,13 @@ def message_path(message):
 
 
 def state_text(state):
-    return i18n.tr({
-        "author": "✓ @fan_world_me (ECDSA P-256)",
-        "device": "✓ device key (ECDSA P-256)",
-        "unsigned": "⚠ unsigned / без подписи",
-        "foreign": "⚠ чужой ключ / foreign key (data is not restored)",
-        "invalid": "✗ invalid or modified / подпись неверна",
-    }.get(state, "⚠ unknown"), {
-        "author": "✓ @fan_world_me (ECDSA P-256)",
-        "device": "✓ device key (ECDSA P-256)",
-        "unsigned": "⚠ unsigned",
-        "foreign": "⚠ foreign key (data is not restored)",
-        "invalid": "✗ invalid or modified",
-    }.get(state, "⚠ unknown"))
+    # обычные состояния подписи пользователю не показываем, только проблемы
+    if state == "foreign":
+        return i18n.tr("⚠ Файл с другого устройства: данные не восстановятся",
+                       "⚠ File from another device: data will not be restored")
+    if state == "invalid":
+        return i18n.tr("⚠ Файл повреждён или изменён", "⚠ File is damaged or modified")
+    return ""
 
 
 def selection_dialog(title, entries, options, confirm):
@@ -805,7 +799,7 @@ def fallback_dialog(title, entries, options, confirm):
 def offer_import(message, with_settings, with_data, restore_state, force_enable, keep, device_pub=None):
     path = message_path(message)
     if path is None:
-        error(COMMAND + ": " + i18n.tr("download the file first / сначала скачай файл", "download the file first"))
+        error(COMMAND + ": " + i18n.tr("сначала скачай файл", "download the file first"))
         return
     open_import(path, with_settings, with_data, restore_state, force_enable, keep, device_pub)
 
@@ -815,7 +809,7 @@ def open_import(path, with_settings, with_data, restore_state, force_enable, kee
         plugins, settings, data, state, meta = pack.read(path, device_pub=device_pub)
     except Exception:
         report("import read")
-        error(COMMAND + ": " + i18n.tr("bad file / файл повреждён", "bad file"))
+        error(COMMAND + ": " + i18n.tr("файл повреждён", "bad file"))
         return
     if state == "invalid":
         error(COMMAND + ": " + state_text(state))
@@ -825,12 +819,12 @@ def open_import(path, with_settings, with_data, restore_state, force_enable, kee
     status = state_text(state)
     entries = [(pid, f"{info.get(pid, {}).get('name', pid)} · v{info.get(pid, {}).get('version', '1.0')}") for pid in plugins]
     if not entries:
-        error(COMMAND + ": " + status)
+        error(COMMAND + ": " + (status or i18n.tr("Плагины не найдены", "No plugins found")))
         return
     options = [
-        ("settings", i18n.tr("Settings / настройки", "Settings"), with_settings),
-        ("data", i18n.tr("Data, cache / данные и кэш", "Data and cache"), with_data),
-        ("state", i18n.tr("Keep status / сохранить статус", "Keep status"), restore_state),
+        ("settings", i18n.tr("Настройки", "Settings"), with_settings),
+        ("data", i18n.tr("Данные и кэш", "Data and cache"), with_data),
+        ("state", i18n.tr("Сохранить статус", "Keep status"), restore_state),
     ]
 
     def confirm(selected, chosen):
@@ -843,4 +837,4 @@ def open_import(path, with_settings, with_data, restore_state, force_enable, kee
             enabled = bool(info.get(pid, {}).get("enabled", True)) if chosen.get("state") else bool(force_enable)
             run_on_queue(lambda p=pid, f=files, v=values, d=payload, e=enabled: install(p, f, v, d, keep, e))
 
-    selection_dialog(status + "\n" + f"{len(entries)} plugins", entries, options, confirm)
+    selection_dialog((status + "\n" if status else "") + f"{len(entries)} plugins", entries, options, confirm)
