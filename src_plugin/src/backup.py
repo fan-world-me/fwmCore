@@ -16,7 +16,7 @@ from org.telegram.messenger import AndroidUtilities, ApplicationLoader, Notifica
 from ui.alert import AlertDialogBuilder
 from ui.bulletin import BulletinHelper
 
-from . import i18n, pack, sig
+from . import bg, i18n, pack, sig
 from .safe import guard, report
 
 SELF = "fwmCore"
@@ -296,35 +296,18 @@ def set_plugin_enabled(pid, state):
         return False
 
 
-def cache_size(pid):
-    total = 0
-    roots = [get_files_dir(), os.path.join(get_files_dir(), "datastores"), get_cache_dir()]
-    for root in roots:
-        if not root or not os.path.isdir(root):
-            continue
-        try:
-            for name in os.listdir(root):
-                if not (name.startswith(pid + "_") or name in (pid + ".json", pid + ".db", pid)):
-                    continue
-                path = os.path.join(root, name)
-                if os.path.isfile(path):
-                    total += os.path.getsize(path)
-                elif os.path.isdir(path):
-                    for folder, _, files in os.walk(path):
-                        for f in files:
-                            full = os.path.join(folder, f)
-                            if os.path.isfile(full):
-                                total += os.path.getsize(full)
-        except Exception:
-            pass
-    return total
-
-
 def settings_of(pid):
     try:
         return dict(plugin_settings.get_all_settings(pid) or {}) if plugin_settings else {}
     except Exception:
         return {}
+
+
+def java_text(obj, name):
+    try:
+        return str(getattr(obj, name)() or "")
+    except Exception:
+        return ""
 
 
 def scan():
@@ -353,7 +336,10 @@ def scan():
                     except Exception:
                         pass
                     is_elyx = "elyx" in engine.lower() or path.endswith((".elyx", ".eaf")) or os.path.isdir(path)
-                    meta = zip_metadata(path) if path.endswith((".elyx", ".eaf")) else dir_metadata(path) if os.path.isdir(path) else file_metadata(path)
+                    meta = {"name": java_text(obj, "getName"), "version": java_text(obj, "getVersion")}
+                    # разбор файла медленный: только если приложение не отдало имя или версию
+                    if not all(meta.values()):
+                        meta = zip_metadata(path) if path.endswith((".elyx", ".eaf")) else dir_metadata(path) if os.path.isdir(path) else file_metadata(path)
                     result[pid] = {
                         "id": pid,
                         "name": str(meta.get("name") or pid),
@@ -361,9 +347,7 @@ def scan():
                         "enabled": bool(obj.isEnabled()) if hasattr(obj, "isEnabled") else is_plugin_enabled(pid),
                         "type": "elyx" if is_elyx else "python",
                         "path": path,
-                        "settings": bool(settings_of(pid)),
-                        "cache": cache_size(pid),
-                    }
+                        }
                 except Exception:
                     report("scan entry")
     except Exception:
@@ -375,6 +359,8 @@ def scan():
         try:
             for name in os.listdir(folder):
                 if name in ("ElyxPlugins", "datastores", "archives", "__pycache__") or name.startswith((".", ".temp", "temp")):
+                    continue
+                if os.path.splitext(name)[0] in result:
                     continue
                 path = os.path.join(folder, name)
                 meta = {}
@@ -398,9 +384,7 @@ def scan():
                     "enabled": is_plugin_enabled(pid),
                     "type": "elyx" if is_elyx else "python",
                     "path": path,
-                    "settings": bool(settings_of(pid)),
-                    "cache": cache_size(pid),
-                }
+                    }
         except Exception:
             report("scan folder")
     return dict(sorted(result.items()))
@@ -584,8 +568,7 @@ def export(peer_id, selected, include_settings, include_data, restore_state, pri
         pid: {"name": info.get(pid, {}).get("name", pid),
               "version": info.get(pid, {}).get("version", "1.0"),
               "enabled": states[pid],
-              "type": info.get(pid, {}).get("type", "python"),
-              "cache": info.get(pid, {}).get("cache", 0)}
+              "type": info.get(pid, {}).get("type", "python")}
         for pid in plugins}}
     path = os.path.join(work_dir(), FILENAME)
     with open(path, "wb") as f:
@@ -713,64 +696,23 @@ def message_path(message):
 def state_text(state):
     # обычные состояния подписи пользователю не показываем, только проблемы
     if state == "foreign":
-        return i18n.tr("⚠ Файл с другого устройства: данные не восстановятся",
-                       "⚠ File from another device: data will not be restored")
+        return i18n.tr("⚠ Чужой файл: установится чужой код! Ставь только если доверяешь отправителю. Данные не восстановятся",
+                       "⚠ Foreign file: it installs someone else's code! Continue only if you trust the sender. Data will not be restored")
     if state == "invalid":
         return i18n.tr("⚠ Файл повреждён или изменён", "⚠ File is damaged or modified")
     return ""
 
 
-def selection_dialog(title, entries, options, confirm):
-    frag = get_last_fragment()
-    activity = frag.getParentActivity() if frag else None
-    if activity is None:
-        error("no active screen")
-        return
-
+def selection_dialog(title, subtitle, entries, options, action, confirm):
     def build():
+        frag = get_last_fragment()
+        activity = frag.getParentActivity() if frag else None
+        if activity is None:
+            error("no active screen")
+            return
         try:
-            from android.view import Gravity
-            from android.widget import CheckBox, LinearLayout, ScrollView, TextView
-
-            pad = AndroidUtilities.dp(14)
-            root = LinearLayout(activity)
-            root.setOrientation(LinearLayout.VERTICAL)
-            root.setPadding(pad, pad, pad, pad)
-            caption = TextView(activity)
-            caption.setText(title)
-            caption.setPadding(0, 0, 0, pad)
-            root.addView(caption)
-
-            checks = {}
-            for pid, label in entries:
-                box = CheckBox(activity)
-                box.setText(label)
-                box.setChecked(True)
-                root.addView(box)
-                checks[pid] = box
-            option_checks = {}
-            for key, label, default in options:
-                box = CheckBox(activity)
-                box.setText(label)
-                box.setChecked(default)
-                root.addView(box)
-                option_checks[key] = box
-
-            scroll = ScrollView(activity)
-            scroll.addView(root)
-            builder = AlertDialogBuilder(activity)
-            builder.set_title("fwmCore")
-
-            def on_ok(dialog, which):
-                dialog.dismiss()
-                chosen = [pid for pid, box in checks.items() if box.isChecked()]
-                chosen_options = {key: box.isChecked() for key, box in option_checks.items()}
-                confirm(chosen, chosen_options)
-
-            builder.set_view(scroll, -2)
-            builder.set_positive_button("OK", on_ok)
-            builder.set_negative_button(i18n.tr("Отмена", "Cancel"), lambda dialog, which: dialog.dismiss())
-            builder.show()
+            from . import sheet
+            sheet.show(activity, title, subtitle, entries, options, action, confirm)
         except Exception:
             report("selection dialog")
             fallback_dialog(title, entries, options, confirm)
@@ -784,10 +726,10 @@ def fallback_dialog(title, entries, options, confirm):
         activity = frag.getParentActivity() if frag else None
         builder = AlertDialogBuilder(activity)
         builder.set_title(title)
-        builder.set_message("\n".join(label for _, label in entries))
+        builder.set_message("\n".join(f"{name} · v{version}" for _, name, version in entries))
         builder.set_positive_button("OK", lambda dialog, which: (
             dialog.dismiss(),
-            confirm([pid for pid, _ in entries], {key: default for key, _, default in options}),
+            confirm([entry[0] for entry in entries], {key: default for key, _, default in options}),
         ))
         builder.set_negative_button(i18n.tr("Отмена", "Cancel"), lambda dialog, which: dialog.dismiss())
         builder.show()
@@ -805,6 +747,10 @@ def offer_import(message, with_settings, with_data, restore_state, force_enable,
 
 
 def open_import(path, with_settings, with_data, restore_state, force_enable, keep, device_pub=None):
+    bg.run("import read", _open_import, path, with_settings, with_data, restore_state, force_enable, keep, device_pub)
+
+
+def _open_import(path, with_settings, with_data, restore_state, force_enable, keep, device_pub):
     try:
         plugins, settings, data, state, meta = pack.read(path, device_pub=device_pub)
     except Exception:
@@ -817,7 +763,7 @@ def open_import(path, with_settings, with_data, restore_state, force_enable, kee
     plugins.pop(SELF, None)
     info = (meta.get("info") or {}).get("plugins") or {}
     status = state_text(state)
-    entries = [(pid, f"{info.get(pid, {}).get('name', pid)} · v{info.get(pid, {}).get('version', '1.0')}") for pid in plugins]
+    entries = [(pid, str(info.get(pid, {}).get("name", pid)), str(info.get(pid, {}).get("version", "1.0"))) for pid in plugins]
     if not entries:
         error(COMMAND + ": " + (status or i18n.tr("Плагины не найдены", "No plugins found")))
         return
@@ -837,4 +783,5 @@ def open_import(path, with_settings, with_data, restore_state, force_enable, kee
             enabled = bool(info.get(pid, {}).get("enabled", True)) if chosen.get("state") else bool(force_enable)
             run_on_queue(lambda p=pid, f=files, v=values, d=payload, e=enabled: install(p, f, v, d, keep, e))
 
-    selection_dialog((status + "\n" if status else "") + f"{len(entries)} plugins", entries, options, confirm)
+    selection_dialog(i18n.tr("Импорт плагинов", "Import plugins"), status or f"{len(entries)} plugins",
+                     entries, options, i18n.tr("Импорт", "Import"), confirm)

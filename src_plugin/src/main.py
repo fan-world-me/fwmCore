@@ -12,11 +12,12 @@ from ui.alert import AlertDialogBuilder
 from ui.bulletin import BulletinHelper
 from ui.settings import Divider, Header, Selector, Switch, Text
 
-from . import api, backup, i18n, integrity, pyconsole, shz, sig, terminal, update
+from . import api, backup, bg, compat, crash, i18n, integrity, pyconsole, remote, shz, sig, terminal, update, zwy
 from .adblock import AdBlock, PROMO_REQUEST
 from .safe import guard, reports
 
-LINKS = {"Telegram": "https://t.me/fan_world_me", "GitHub": "https://github.com/fan-world-me"}
+LINKS = {"Telegram": "https://t.me/fan_world_me", "GitHub": "https://github.com/fan-world-me/fwmCore",
+         "Канал · Channel": "https://t.me/fwmPlugins"}
 WALLETS = {
     "TON · USDT": "UQCIJ8yQ0aRF0AMJ7eptJG6t1epxm5yq7lcS60yEFEO_OWPg",
     "TRC20 · USDT": "TLi38EsvBAGaKG6W1nt5gPhEACwA5bsWoJ",
@@ -48,9 +49,14 @@ class FwmCore(BasePlugin):
         self.register_files()
         self.add_on_send_message_hook()
         self.setup_api()
+        crash.install()
         self.check_updates_on_start()
+        self.start_channel_updates()
 
     def on_plugin_unload(self):
+        crash.uninstall()
+        remote.stop()
+        bg.shutdown()
         pyconsole.reset()
         pyconsole.attach(None)
         api.uninstall()
@@ -64,10 +70,11 @@ class FwmCore(BasePlugin):
                 pass
             self.menu_id = None
         if self.files_secret:
-            try:
-                FilesController.unregister(backup.EXT, self.files_secret)
-            except Exception:
-                pass
+            for ext, secret in self.files_secret.items():
+                try:
+                    FilesController.unregister(ext, secret)
+                except Exception:
+                    pass
             self.files_secret = None
         self.keep = []
 
@@ -111,10 +118,12 @@ class FwmCore(BasePlugin):
 
     @guard("files")
     def register_files(self):
-        self.files_secret = FilesController.register(FilesController.FileInfo(
-            ext=backup.EXT,
-            on_click=self.on_file_open,
-        ))
+        self.files_secret = {}
+        for ext in (backup.EXT, backup.EXT.lower()):
+            self.files_secret[ext] = FilesController.register(FilesController.FileInfo(
+                ext=ext,
+                on_click=self.on_file_open,
+            ))
 
     @guard("file open")
     def on_file_open(self, args):
@@ -155,7 +164,7 @@ class FwmCore(BasePlugin):
                 name = str(message.getDocumentName() or "")
             except Exception:
                 pass
-            if name.lower().endswith("." + backup.EXT):
+            if name.lower().endswith(backup.COMMAND.lower()):
                 run_on_ui_thread(lambda: backup.offer_import(
                     message,
                     self.get_setting("import_settings", True),
@@ -170,11 +179,11 @@ class FwmCore(BasePlugin):
     def on_send_message_hook(self, account, params):
         if not isinstance(getattr(params, "message", None), str):
             return HookResult()
-        text = params.message.strip()
-        command = backup.COMMAND
+        text = params.message.strip().lower()
+        command = backup.COMMAND.lower()
         peer = getattr(params, "peer", 0)
         if text == command or text == command + " export":
-            run_on_queue(lambda: self.prepare_export(peer))
+            bg.run("export", self.prepare_export, peer)
             return HookResult(strategy=HookStrategy.CANCEL)
         if text == command + " import":
             message = self.find_import_message()
@@ -207,21 +216,16 @@ class FwmCore(BasePlugin):
         if not catalog:
             BulletinHelper.show_error(tr("Плагины не найдены", "No plugins found"))
             return
-        entries = [
-            (pid, f"{item['name']} · v{item['version']} · "
-                  f"{'ON' if item['enabled'] else 'OFF'} · "
-                  f"{item['cache'] // 1024} KB" + (" · ⚙" if item["settings"] else ""))
-            for pid, item in catalog.items()
-        ]
+        entries = [(pid, item["name"], item["version"]) for pid, item in catalog.items()]
         options = [
             ("settings", tr("Настройки", "Settings"), self.get_setting("export_settings", True)),
             ("data", tr("Данные и кэш", "Data and cache"), self.get_setting("export_data", False)),
             ("state", tr("Сохранить статус ВКЛ/ВЫКЛ", "Keep enabled status"), self.get_setting("export_state", True)),
             ]
 
-        def confirm(selected, chosen):
+        def work(selected, chosen):
             priv, _ = self.device_key()
-            run_on_queue(lambda: backup.export(
+            backup.export(
                 peer_id,
                 selected,
                 chosen.get("settings", True),
@@ -229,12 +233,17 @@ class FwmCore(BasePlugin):
                 chosen.get("state", True),
                 priv=priv,
                 key_id="fwmCore-device",
-            ))
+            )
+
+        def confirm(selected, chosen):
+            bg.run("export", work, selected, chosen)
 
         backup.selection_dialog(
-            tr("Экспорт плагинов · " + backup.COMMAND, "Export plugins · " + backup.COMMAND),
+            tr("Экспорт плагинов", "Export plugins"),
+            tr("Создаёт файл с текущими версиями плагинов.", "Creates a file with the current plugin versions."),
             entries,
             options,
+            tr("Экспорт", "Export"),
             confirm,
         )
 
@@ -251,7 +260,7 @@ class FwmCore(BasePlugin):
                     name = str(message.getDocumentName() or "")
                 except Exception:
                     continue
-                if name.lower().endswith("." + backup.EXT):
+                if name.lower().endswith(backup.COMMAND.lower()):
                     return message
         except Exception:
             pass
@@ -288,6 +297,8 @@ class FwmCore(BasePlugin):
             *[Text(text=name, icon="msg_link", on_click=lambda *_, u=url: self.open_link(u)) for name, url in LINKS.items()],
             Header(text=tr("Поддержать автора", "Support the author")),
             *[Text(text=name, icon="msg_copy", on_click=lambda *_, a=address: self.copy(a)) for name, address in WALLETS.items()],
+            Text(text=tr("Лицензия: PolyForm Strict + распространение", "License: PolyForm Strict + redistribution"), icon="msg_info",
+                 on_click=lambda *_: self.open_link("https://github.com/fan-world-me/fwmCore/blob/master/LICENSE.md")),
             Divider(),
             Text(text=tr("Скопировать отчёт об ошибках", "Copy error report"), icon="msg_log",
                  on_click=lambda *_: self.copy("\n".join(reports) or "OK")),
@@ -311,12 +322,18 @@ class FwmCore(BasePlugin):
             Selector(key="lang", text=tr("Язык", "Language"), default=index,
                      items=[tr("Как в Telegram", "Same as Telegram"), "Русский", "English"], on_change=self.on_lang),
             Switch(key="block_ads", text=tr("Блокировать рекламу", "Block ads"), default=False, on_change=self.on_ads),
-            Switch(key="update_auto", text=tr("Автообновление", "Auto-update"), default=False),
+            Switch(key="update_auto", text=tr("Автообновление с GitHub", "Auto-update from GitHub"), default=False,
+                   on_change=self.on_auto_update),
             Header(text="Shizuku"),
             Text(text=terminal.status_text(self.shz_state), icon="msg_info", on_click=lambda *_: self.probe_shizuku(True)),
             Text(text=tr("Терминал", "Terminal"), icon="msg_log", on_click=self.open_terminal),
             *([Text(text=tr("Доступы плагинов", "Plugin access") + f" · {len(grants)}",
                     icon="msg_settings", create_sub_fragment=self.api_settings)] if grants else []),
+            Text(text=tr("Документация API", "API docs"), icon="msg_info", create_sub_fragment=compat.api_doc),
+            *compat.rows(),
+            *([Switch(key="zwy_updates", text=tr("Обновления из канала (ZwyLib)", "Updates from the channel (ZwyLib)"),
+                      default=True, on_change=self.on_zwy)] if zwy.installed() else []),
+            Text(text=tr("Отчёты о крашах", "Crash reports"), icon="msg_log", on_click=crash.open_report),
             Header(text=tr("Перенос плагинов", "Plugin transfer")),
             Text(text=tr("Экспорт", "Export"), icon="msg_send", create_sub_fragment=self.export_settings),
             Text(text=tr("Импорт", "Import"), icon="msg_download", create_sub_fragment=self.import_settings),
@@ -364,7 +381,7 @@ class FwmCore(BasePlugin):
             timeout = max(1, min(int(self.get_setting("shz_timeout", shz.TIMEOUT)), 120))
         except Exception:
             timeout = shz.TIMEOUT
-        run_on_ui_thread(lambda: terminal.show(timeout))
+        run_on_ui_thread(lambda: terminal.show(timeout, self))
 
     @guard("refresh")
     def refresh_settings(self):
@@ -381,6 +398,29 @@ class FwmCore(BasePlugin):
         info, err = update.check(update.DEFAULT_URL)
         if not err and info["newer"]:
             self._update_download(info)
+
+    @guard("channel updates")
+    def start_channel_updates(self):
+        # ZwyLib может загрузиться позже fwmCore, поэтому с задержкой
+        if self.get_setting("zwy_updates", True):
+            run_on_queue(self._channel_update, delay=10000)
+
+    @guard("channel updates")
+    def _channel_update(self):
+        if self.get_setting("zwy_updates", True) and backup.is_plugin_enabled("zwylib"):
+            zwy.fallback()
+
+    @guard("auto update switch")
+    def on_auto_update(self, enabled):
+        if enabled:
+            self.check_updates_on_start()
+
+    @guard("zwylib switch")
+    def on_zwy(self, enabled):
+        if enabled:
+            self._channel_update()
+        else:
+            zwy.release()
 
     def _update_download(self, info):
         from file_utils import get_files_dir

@@ -72,6 +72,7 @@ def _next_dialog():
     pid, done = _queue.popleft()
     if is_allowed(pid):
         _finish(done, True)
+        _next_dialog()
         return
     _showing = True
 
@@ -148,7 +149,7 @@ def run(pid, cmd, done=None):
     except Exception:
         timeout = shz.TIMEOUT
     timeout = max(1, min(timeout, 120))
-    threading.Thread(target=lambda: _finish(done, shz.run(command, pid=pid, timeout=timeout)), daemon=True).start()
+    threading.Thread(target=lambda: _finish(done, shz.run(command, pid=pid, timeout=timeout, allow_unprivileged=False)), daemon=True).start()
 
 
 def revoke(pid, refresh=True):

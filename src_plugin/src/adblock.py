@@ -194,6 +194,7 @@ class AdBlock:
         self.unhooks = []
         self.backend = None
         self.request_installed = False
+        self.active = False
 
     def enabled(self):
         return bool(self.plugin.get_setting("block_ads", False))
@@ -208,6 +209,7 @@ class AdBlock:
                 self.request_installed = True
             except Exception:
                 report("adblock request")
+        self.active = True
         self._install_method_hooks()
         self.backend = DexSponsor(self.enabled)
         self.backend.start()
@@ -223,6 +225,25 @@ class AdBlock:
             except Exception:
                 report("adblock stop")
         self.unhooks.clear()
+        if self.active:
+            self.active = False
+            self._run_stage(self._restore_all_accounts)
+
+    def _restore_all_accounts(self):
+        try:
+            count = int(UserConfig.MAX_ACCOUNT_COUNT)
+        except Exception:
+            count = 4
+        for account in range(count):
+            try:
+                controller = MessagesController.getInstance(account)
+                if controller is None:
+                    continue
+                self.fields.set(controller, "nextPromoInfoCheckTime", 0)
+                for prefs in (controller.getMainSettings(), MessagesController.getGlobalMainSettings()):
+                    prefs.edit().remove("nextPromoInfoCheckTime").apply()
+            except Exception:
+                report("adblock restore")
 
     def clean(self):
         if not self.enabled():

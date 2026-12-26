@@ -1,20 +1,5 @@
-# Secrets
-tools/fwmcore_private.json
-tools/fwncore_private.json
-*.private.json
-.env
-
-# Third-party examples and local study files
-examples/
-
-# Built artifacts
-dist/
-*.elyx
-*.zip
-*.eaf
-*.plugin
-
-# Caches
+*.key
+release/
 __pycache__/
-*.pyc
-*.log
+tools/fwmcore_private.json
+tools/author.key

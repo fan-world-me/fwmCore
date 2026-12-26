@@ -1,0 +1,8 @@
+id: zwylib
+name: ZwyLib
+description: "{plugin_description}"
+author: "@zwylair"
+version: "3.2.1"
+icon: zwyPluginsIcons/11
+category: libraries
+app_version: ">=12.10.6"

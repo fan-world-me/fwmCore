@@ -2,15 +2,18 @@ import threading
 
 from android.graphics import Color, Typeface
 from android.graphics.drawable import GradientDrawable
+from android.text.method import PasswordTransformationMethod
 from android.view import Gravity, View
-from android.widget import EditText, HorizontalScrollView, LinearLayout, ScrollView, TextView
+from android.widget import EditText, HorizontalScrollView, ImageView, LinearLayout, PopupWindow, ScrollView, TextView
 from android_utils import copy_to_clipboard, run_on_ui_thread
 from client_utils import get_last_fragment
 from java import dynamic_proxy
-from org.telegram.messenger import AndroidUtilities
+from org.telegram.messenger import AndroidUtilities, UserConfig
 from org.telegram.ui.ActionBar import BottomSheet, Theme
+from ui.bulletin import BulletinHelper
 
-from . import i18n, pyconsole, shz
+from . import i18n, pyconsole, remote, shz
+from .safe import report
 
 EXAMPLES = ("help", "1 + 1", "hooks", "events")
 SYMBOLS = ("↑", "↓", "→", ".", "(", ")", "'", '"', "-", "_")
@@ -55,7 +58,135 @@ def status_text(state):
     }[state]
 
 
-def show(timeout=shz.TIMEOUT):
+def notify(text, ok=True):
+    fn = BulletinHelper.show_info if ok else BulletinHelper.show_error
+    run_on_ui_thread(lambda: fn(text))
+
+
+def session_sheet(activity, settings, timeout):
+    main = Theme.getColor(Theme.key_dialogTextBlack)
+    gray = Theme.getColor(Theme.key_dialogTextGray3)
+    card = Theme.getColor(Theme.key_dialogSearchBackground)
+    accent = Theme.getColor(Theme.key_featuredStickers_addButton)
+    on_accent = Theme.getColor(Theme.key_featuredStickers_buttonText)
+    running = remote.active()
+    sheet = [None]
+
+    root = LinearLayout(activity)
+    root.setOrientation(LinearLayout.VERTICAL)
+    root.setPadding(dp(18), dp(18), dp(18), dp(14))
+
+    def add(view, top=0):
+        params = LinearLayout.LayoutParams(-1, -2)
+        params.topMargin = dp(top)
+        root.addView(view, params)
+
+    add(label(activity, i18n.tr("Удалённая сессия", "Remote session"), main, 20))
+    add(label(activity, i18n.tr("● Запущена", "● Running") if running else i18n.tr("● Остановлена", "● Stopped"),
+              accent if running else gray, 13), 4)
+    add(label(activity, i18n.tr(
+        "Терминал через твоего бота из @BotFather. Отвечает только тебе и только после ключа. "
+        "Не показывай никому токен: это доступ к выполнению кода на телефоне.",
+        "Terminal via your own @BotFather bot. It answers only you, after the key. "
+        "Never share the token: it leads to code execution on this phone."), gray, 13), 10)
+
+    add(label(activity, i18n.tr("Токен бота", "Bot token"), accent, 13), 16)
+    field = EditText(activity)
+    field.setSingleLine(True)
+    field.setTransformationMethod(PasswordTransformationMethod.getInstance())
+    field.setHint("123456:ABC…")
+    field.setText(str(settings.get_setting("remote_token", "") or ""))
+    field.setTextColor(main)
+    field.setHintTextColor(gray)
+    field.setTextSize(1, 15)
+    field.setBackground(rounded(card, 14))
+    field.setPadding(dp(14), dp(12), dp(14), dp(12))
+    add(field, 6)
+
+    def button(text, color, background, action, top):
+        view = label(activity, text, color, 15, action)
+        view.setGravity(Gravity.CENTER)
+        view.setPadding(0, dp(13), 0, dp(13))
+        view.setBackground(rounded(background, 24))
+        add(view, top)
+
+    def start():
+        token = str(field.getText().toString()).strip()
+        if not token:
+            notify(i18n.tr("Вставь токен бота", "Paste the bot token"), False)
+            return
+        settings.set_setting("remote_token", token)
+        sheet[0].dismiss()
+        remote_start(token, timeout)
+
+    def stop():
+        remote.stop()
+        sheet[0].dismiss()
+        notify(i18n.tr("Сессия остановлена", "Session stopped"))
+
+    button(i18n.tr("Перезапустить", "Restart") if running else i18n.tr("Запустить", "Start"),
+           on_accent, accent, start, 18)
+    if running:
+        button(i18n.tr("Остановить", "Stop"), main, card, stop, 8)
+
+    builder = BottomSheet.Builder(activity, True)
+    builder.setCustomView(root)
+    sheet[0] = builder.show()
+
+
+def remote_start(token, timeout):
+    owner = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId()
+
+    def started(name):
+        if name is None:
+            notify(i18n.tr("Бот не подключился: проверь токен и сеть", "Bot failed: check token and network"), False)
+        else:
+            notify(i18n.tr("Отправь боту @%s скопированную команду", "Send the copied command to @%s") % name)
+
+    session_key = remote.start(token, owner, lambda cmd: pyconsole.execute(cmd, timeout), started)
+    copy_to_clipboard("/auth " + session_key)
+
+
+def popup_menu(activity, anchor, groups):
+    main = Theme.getColor(Theme.key_dialogTextBlack)
+    box = LinearLayout(activity)
+    box.setOrientation(LinearLayout.VERTICAL)
+    box.setBackground(rounded(Theme.getColor(Theme.key_dialogSearchBackground), 16))
+    popup = PopupWindow(box, dp(240), -2, True)
+
+    def pick(action):
+        popup.dismiss()
+        try:
+            action()
+        except Exception:
+            report("terminal menu")
+
+    for index, group in enumerate(groups):
+        if index:
+            gap = View(activity)
+            gap.setBackgroundColor(Theme.getColor(Theme.key_dialogBackground))
+            box.addView(gap, LinearLayout.LayoutParams(-1, dp(8)))
+        for icon, text, action in group:
+            line = LinearLayout(activity)
+            line.setGravity(Gravity.CENTER_VERTICAL)
+            line.setPadding(dp(16), dp(12), dp(16), dp(12))
+            try:
+                from org.telegram.messenger import R
+                image = ImageView(activity)
+                image.setImageResource(getattr(R.drawable, icon))
+                image.setColorFilter(main)
+                line.addView(image, LinearLayout.LayoutParams(dp(24), dp(24)))
+            except Exception:
+                report("terminal icon")
+            item = label(activity, text, main, 15)
+            item.setPadding(dp(16), 0, 0, 0)
+            line.addView(item)
+            line.setOnClickListener(Click(lambda a=action: pick(a)))
+            box.addView(line, LinearLayout.LayoutParams(-1, -2))
+    popup.showAsDropDown(anchor, -dp(200), 0)
+
+
+def show(timeout=shz.TIMEOUT, settings=None):
     fragment = get_last_fragment()
     activity = fragment.getParentActivity() if fragment else None
     if activity is None:
@@ -81,13 +212,6 @@ def show(timeout=shz.TIMEOUT):
     more.setPadding(dp(12), dp(4), dp(8), dp(6))
     head.addView(more, LinearLayout.LayoutParams(-2, -2))
     root.addView(head, LinearLayout.LayoutParams(-1, -2))
-
-    menu = LinearLayout(activity)
-    menu.setOrientation(LinearLayout.VERTICAL)
-    menu.setBackground(rounded(menu_bg, 12))
-    menu.setPadding(dp(6), dp(4), dp(6), dp(4))
-    menu.setVisibility(View.GONE)
-    root.addView(menu, LinearLayout.LayoutParams(dp(210), -2, Gravity.RIGHT))
 
     status = label(activity, status_text(None), accent, 12)
     status.setGravity(Gravity.CENTER)
@@ -147,15 +271,11 @@ def show(timeout=shz.TIMEOUT):
         else:
             edit.getText().insert(pos, symbol)
 
-    def toggle_menu():
-        menu.setVisibility(View.VISIBLE if menu.getVisibility() == View.GONE else View.GONE)
-
     def execute(cmd=None):
         cmd = (cmd or str(edit.getText().toString())).strip()
         if not cmd:
             return
         edit.setText("")
-        menu.setVisibility(View.GONE)
         history.append(cmd)
         pointer[0] = len(history)
         if cmd.lower() in ("clear", "/clear"):
@@ -165,7 +285,7 @@ def show(timeout=shz.TIMEOUT):
 
         def work():
             try:
-                result = pyconsole.execute(cmd)
+                result = pyconsole.execute(cmd, timeout)
             except BaseException as exc:
                 result = repr(exc)
             if result == "\x00clear":
@@ -185,14 +305,28 @@ def show(timeout=shz.TIMEOUT):
         strip.addView(line)
         return strip
 
-    for text, action in (
-        (i18n.tr("Скопировать всё", "Copy all"), lambda: copy_to_clipboard("\n".join(buffer))),
-        (i18n.tr("Очистить", "Clear"), clear),
-        (i18n.tr("Сбросить сессию", "Reset session"), lambda: execute("reset")),
-    ):
-        item = label(activity, text, main, 15, lambda a=action: (toggle_menu(), a()))
-        item.setPadding(dp(14), dp(11), dp(14), dp(11))
-        menu.addView(item, LinearLayout.LayoutParams(-1, -2))
+    def copy_key():
+        key = remote.key()
+        if key:
+            copy_to_clipboard("/auth " + key)
+        else:
+            notify(i18n.tr("Сессия не запущена", "No active session"), False)
+
+    def open_menu():
+        groups = [[
+            ("msg_copy", i18n.tr("Скопировать всё", "Copy all"), lambda: copy_to_clipboard("\n".join(buffer))),
+            ("msg_clear", i18n.tr("Очистить", "Clear"), clear),
+            ("msg_retry", i18n.tr("Сбросить консоль", "Reset console"), lambda: execute("reset")),
+        ]]
+        if settings is not None:
+            groups.append([
+                ("msg_bot", i18n.tr("Удалённая сессия", "Remote session"),
+                 lambda: session_sheet(activity, settings, timeout)),
+                ("msg_link", i18n.tr("Скопировать ключ", "Copy key"), copy_key),
+            ])
+        popup_menu(activity, more, groups)
+
+    more.setOnClickListener(Click(open_menu))
 
     hint = label(activity, i18n.tr("Введите команду или код на Python", "Type a command or Python code"),
                  Color.GRAY, 13)

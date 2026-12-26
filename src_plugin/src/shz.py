@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import threading
 import time
 from collections import deque
 
@@ -121,18 +122,61 @@ def _read_stream(stream):
             pass
 
 
+def _collect(proc, streams, timeout):
+    output = [""] * len(streams)
+    code = [-1]
+
+    def read(index, stream):
+        output[index] = _read_stream(stream)
+
+    def wait():
+        try:
+            code[0] = int(proc.waitFor())
+        except Exception:
+            pass
+
+    threads = [threading.Thread(target=read, args=item, daemon=True) for item in enumerate(streams)]
+    threads.append(threading.Thread(target=wait, daemon=True))
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + timeout
+    for thread in threads:
+        thread.join(max(0, deadline - time.monotonic()))
+    expired = any(thread.is_alive() for thread in threads)
+    if expired:
+        try:
+            proc.destroy()
+        except Exception:
+            report("shz destroy")
+    text = "\n".join(part for part in output if part).strip()
+    if expired:
+        return -1, ("timeout\n" + text).strip()
+    return code[0], text
+
+
+def _limited(fn, timeout):
+    result = []
+
+    def work():
+        try:
+            result.append(fn())
+        except Exception:
+            report("shz sdk")
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        return -1, "timeout"
+    return result[0] if result else None
+
+
 def _java_call(cmd, timeout):
     ok, shizuku = _java_permission()
     if not ok or shizuku is None:
         return None
     proc = shizuku.newProcess(["/system/bin/sh", "-c", cmd], None, None)
-    out = _read_stream(proc.getInputStream())
-    err = _read_stream(proc.getErrorStream())
-    try:
-        code = int(proc.waitFor())
-    except Exception:
-        code = -1
-    return code, (out + ("\n" + err if err else "")).strip()
+    return _collect(proc, (proc.getInputStream(), proc.getErrorStream()), timeout)
 
 
 def _private_dir():
@@ -248,12 +292,7 @@ def _spawn_java(argv, env=None, timeout=TIMEOUT):
             for key, value in env.items():
                 vars_map.put(String(key), String(value))
         proc = builder.start()
-        out = _read_stream(proc.getInputStream())
-        try:
-            code = int(proc.waitFor())
-        except Exception:
-            code = -1
-        return code, out.strip()
+        return _collect(proc, (proc.getInputStream(),), timeout)
     except Exception:
         return None
 
@@ -269,7 +308,16 @@ def _rish_call(cmd, timeout):
         return None
     env = dict(os.environ)
     env["RISH_APPLICATION_ID"] = _package_name()
-    return _exec(["/system/bin/sh", script_path, "-c", cmd], env, timeout)
+    argv = ["/system/bin/sh", script_path, "-c"]
+    result = _exec(argv + [cmd], env, timeout)
+    if result is None or result[0] == 0:
+        return result
+    # команда упала: проверяем, жив ли сам Shizuku, чтобы не терять фолбэк на su/sh
+    check = _exec(argv + ["id -u"], env, 8)
+    lines = check[1].split() if check else []
+    if check and check[0] == 0 and lines and lines[-1] in ("0", "2000"):
+        return result
+    return None
 
 
 def _su_call(cmd, timeout):
@@ -349,7 +397,7 @@ def run(cmd, pid=SELF, timeout=TIMEOUT, allow_unprivileged=True, quiet=False):
         return -1, "empty command"
     attempts = []
     backends = [
-        ("sdk", lambda: (lambda m: _sdk_call(m, command) if m else None)(_sdk_module())),
+        ("sdk", lambda: (lambda m: _limited(lambda: _sdk_call(m, command), timeout) if m else None)(_sdk_module())),
         ("java", lambda: _java_call(command, timeout)),
         ("rish", lambda: _rish_call(command, timeout)),
         ("su", lambda: _su_call(command, timeout)),

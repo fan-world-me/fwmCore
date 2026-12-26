@@ -8,7 +8,7 @@ import zipfile
 from . import integrity, sig
 from .safe import report
 
-DEFAULT_URL = "https://raw.githubusercontent.com/fan-world-me/fwmCore/master/updates.json"
+DEFAULT_URL = "https://github.com/fan-world-me/fwmCore/releases/latest/download/updates.json"
 MAX_SIZE = 12 * 1024 * 1024
 
 

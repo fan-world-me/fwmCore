@@ -90,6 +90,9 @@ def _brief(value):
 def attach(plugin):
     global _PLUGIN
     _PLUGIN = plugin
+    namespace = globals().get("_NS")
+    if namespace is not None:
+        namespace["plugin"] = plugin
 
 
 def _namespace():
@@ -123,33 +126,78 @@ def _namespace():
     return ns
 
 
-def help_text():
-    return "\n".join([
-        "help <command> shows its options.",
-        i18n.tr("Прочий текст выполняется как Python.", "Other text runs as Python.") + "\n",
-        "ping",
-        "  " + i18n.tr("проверить, что плагин отвечает", "check that the plugin answers"),
-        "eval",
-        "  " + i18n.tr("выполнить Python в приложении; последнее выражение возвращается",
-                      "run Python inside the app; the last expression is returned"),
-        "hook",
-        "  " + i18n.tr("перехватить вызовы Java-метода: hook <Класс> <метод> [аргументы]",
-                      "trace calls of a Java method: hook <Class> <method> [arity]"),
-        "unhook",
-        "  " + i18n.tr("снять хук: unhook <id|all>", "remove a hook: unhook <id|all>"),
-        "hooks",
-        "  " + i18n.tr("список хуков со счётчиками и временем", "list hooks with hit counts and timing"),
-        "events",
-        "  " + i18n.tr("записанные вызовы; events [--since N] [--limit N]",
-                      "read recorded calls; events [--since N] [--limit N]"),
-        "reset",
-        "  " + i18n.tr("снять все хуки, очистить события и переменные",
-                      "remove all hooks, drop events and session variables"),
-        "sh",
-        "  " + i18n.tr("команда оболочки через Shizuku: sh <команда>", "shell command via Shizuku: sh <command>"),
-        "clear",
-        "  " + i18n.tr("очистить вывод терминала", "clear terminal output"),
-    ])
+def help_text(topic=""):
+    t = i18n.tr
+    docs = {
+        "sh": (t("команда оболочки", "shell command"),
+               t("sh <команда>  или  $<команда>\n"
+                 "Идёт через Shizuku, иначе root, иначе обычный sh.\n"
+                 "В конце вывода: [способ · exit код].\n"
+                 "ls, pm, am, getprop, dumpsys, logcat и т.п. можно без sh.",
+                 "sh <command>  or  $<command>\n"
+                 "Runs via Shizuku, else root, else plain sh.\n"
+                 "Output ends with [backend · exit code].\n"
+                 "ls, pm, am, getprop, dumpsys, logcat etc. work without sh."),
+               ("sh id", "pm list packages -3", "getprop ro.product.model", "$df -h")),
+        "python": (t("код внутри приложения", "code inside the app"),
+                   t("Всё, что не команда, выполняется как Python.\n"
+                     "Значение выражения выводится, переменные живут до reset.\n"
+                     "Доступно: plugin, shz, jclass, find_class, MethodHook,\n"
+                     "UserConfig, AndroidUtilities, get_last_fragment,\n"
+                     "run_on_ui_thread, os, sys, json, re, time.",
+                     "Anything that is not a command runs as Python.\n"
+                     "Expression values are printed, variables live until reset.\n"
+                     "Available: plugin, shz, jclass, find_class, MethodHook,\n"
+                     "UserConfig, AndroidUtilities, get_last_fragment,\n"
+                     "run_on_ui_thread, os, sys, json, re, time."),
+                   ("1 + 1", "UserConfig.selectedAccount", "get_last_fragment()")),
+        "hook": (t("следить за Java-методом", "trace a Java method"),
+                 t("hook <Класс> <метод> [число аргументов]\n"
+                   "Для org.telegram.messenger пакет можно не писать.\n"
+                   "Вызовы смотри через events.",
+                   "hook <Class> <method> [arity]\n"
+                   "The org.telegram.messenger package may be omitted.\n"
+                   "See calls with events."),
+                 ("hook MessagesController isPromoDialog", "hook SendMessagesHelper sendMessage 1")),
+        "hooks": (t("список хуков", "list hooks"),
+                  t("Номер, метод, сколько раз вызван и время.", "Id, method, hit count and timing."),
+                  ("hooks",)),
+        "unhook": (t("снять хук", "remove a hook"), "unhook <id|all>", ("unhook 1", "unhook all")),
+        "events": (t("записанные вызовы", "recorded calls"),
+                   t("events [--since N] [--limit N]\nПо умолчанию 30 последних, максимум 200.",
+                     "events [--since N] [--limit N]\nLast 30 by default, 200 max."),
+                   ("events", "events --limit 5")),
+        "status": (t("что доступно: Shizuku, root", "backends: Shizuku, root"),
+                   t("JSON со способами выполнения команд.", "JSON with available backends."), ("status",)),
+        "ping": (t("проверить плагин", "check the plugin"),
+                 t("Отвечает pong и проверяет целостность.", "Replies pong and checks integrity."), ("ping",)),
+        "reset": (t("сбросить консоль", "reset the console"),
+                  t("Снимает хуки, чистит события и переменные.", "Removes hooks, events and variables."),
+                  ("reset",)),
+        "clear": (t("очистить экран", "clear the screen"),
+                  t("Только вывод терминала.", "Terminal output only."), ("clear",)),
+    }
+    topic = topic.strip().lower()
+    if topic:
+        if topic not in docs:
+            return t("Нет такой команды: ", "Unknown command: ") + topic
+        short, text, examples = docs[topic]
+        return "\n".join([f"{topic}: {short}", "", text, "", t("Примеры:", "Examples:")]
+                         + ["  " + x for x in examples])
+    lines = [t("Терминал fwmCore", "fwmCore terminal"), ""]
+    groups = (
+        (t("Выполнить", "Run"), ("sh", "python")),
+        (t("Отладка Java", "Java debugging"), ("hook", "hooks", "events", "unhook")),
+        (t("Служебное", "Service"), ("status", "ping", "reset", "clear")),
+    )
+    for title, names in groups:
+        lines.append(title)
+        lines += [f"  {name:<8}{docs[name][0]}" for name in names]
+        lines.append("")
+    lines.append(t("Подробнее: help <команда>, например help hook",
+                   "Details: help <command>, e.g. help hook"))
+    lines.append(t("В удалённой сессии: /stop закрывает её", "Remote session: /stop closes it"))
+    return "\n".join(lines)
 
 
 def _namespace_reset():
@@ -357,15 +405,15 @@ SHELL_HEADS = frozenset((
 ))
 
 
-def execute(line):
+def execute(line, timeout=shz.TIMEOUT):
     cmd = (line or "").strip()
     if not cmd:
         return ""
     head, _, rest = cmd.partition(" ")
     head = head.lower()
     args = rest.strip().split()
-    if head == "help":
-        return help_text()
+    if head in ("help", "/help"):
+        return help_text(rest)
     if head == "ping":
         ver = "?"
         try:
@@ -390,7 +438,7 @@ def execute(line):
         shell = rest if head == "sh" else (cmd[1:].strip() if cmd.startswith("$") else cmd)
         if not shell:
             return i18n.tr("Использование: sh <команда>", "Usage: sh <command>")
-        code, output = shz.run(shell)
+        code, output = shz.run(shell, timeout=timeout)
         return f"{output}\n[{shz.last_backend} · exit {code}]".strip()
     if head == "clear":
         return "\x00clear"
