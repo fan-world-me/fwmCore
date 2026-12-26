@@ -1,7 +1,7 @@
 id: fwmCore
 name: fwmCore
 author: "@fan_world_me"
-app_version: ">=12.10.6"
+app_version: ">=13.1.1"
 sdk_version: ">=1.4.4.3"
 version: "0.8.0"
 description: "**fwmCore** — перенос плагинов и инструменты Shizuku.\n\n• Экспорт и импорт плагинов с настройками\n• Терминал и API Shizuku для других плагинов\n• Отчёты о крашах\n• Проверка плагинов по базе вредоносных\n• Подписанные обновления\n• Блокировка рекламы (по желанию)\n\n**EN:** plugin backup, Shizuku terminal and API, crash reports, plugin check, signed updates."
