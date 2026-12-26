@@ -3,7 +3,7 @@ MANIFEST = {
  "files": {
   ".gitignore": "7a7a23ee8cf1f256092c98076b44543edf82ee5ec8af3d735bff70fc622ab81e",
   "LICENSE.md": "b70feca104389d0904980ffc81cd9ac3a06201653d29669072dfe7aa7020d654",
-  "metainfo.yml": "0a67a80f96cf8f19c8b3220cad8060a2fb82d72d7e841eadc71c6d12f854aa49",
+  "metainfo.yml": "2ec9d2935eb9145051703b1b56c3ea6793e88ad8605e9a74b6269ae0457af7ff",
   "README.md": "b2cef1583ade4005db80318f2c5b274fc25a55cf608ed27eba4af91da1d22ede",
   "refmap.yml": "cad1180807456876828aa9198da69a81c3a1bff18b6036e555d332a4a7456a2b",
   "release.py": "d9c3629758ae2c106a290fbc374ed64e68697323d94cf00fd4702f8ecb58ac99",
@@ -51,7 +51,7 @@ MANIFEST = {
    "sha256": "638de344dd644f5c6febd81a332a82780c2dd74e81d5254d4352beda68617837"
   }
  },
- "signature": "zn7MCB0Rupz8w1IMA6u4t+yAH7wb9fFebhn1lNprsIRdqS4WDUoeI1DeRpgxHMwwxl/UoGkH0iqd5o2oVBR3Vw==",
+ "signature": "7UbJWXMz8mtfe5GI+7ATEhBsHfGbrWEJDemAQJ0XE6gHJQGAhKwG/qOuXPdwKqap1kKl/QmsID3a9jKXdwRh9g==",
  "key": "fwmCore-1",
  "signed_by": "@fan_world_me",
  "pub": "04719c7c1b73deb1298d99074543183a1cb9c06fbee5d75beb1703cef36bfe50f3fd0ddf8328a6bb4310ef3ac2bc946b8b679e637c3a2f445b01c925511ef51129"
